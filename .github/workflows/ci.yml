@@ -1,0 +1,921 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.11"
+      - name: Install Ruff
+        run: python -m pip install --disable-pip-version-check "ruff==0.15.6"
+      - name: Lint
+        run: ruff check .
+
+  unit:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run standard-library tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: .
+        run: python -W error -m unittest discover -s tests -v
+
+  dashboard:
+    name: React dashboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/dashboard
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "20.19.0"
+          cache: npm
+          cache-dependency-path: apps/dashboard/package-lock.json
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Audit frontend dependency graph
+        run: npm run audit
+      - name: Lint frontend
+        run: npm run lint
+      - name: Type-check frontend
+        run: npm run typecheck
+      - name: Test frontend
+        run: npm test
+      - name: Build production frontend
+        run: npm run build
+      - name: Verify committed package assets
+        run: |
+          set -euo pipefail
+          asset_root="../../resurgam/dashboard/assets"
+          test -s "${asset_root}/index.html"
+          test -n "$(find "${asset_root}" -type f -name '*.js' -print -quit)"
+          test -n "$(find "${asset_root}" -type f -name '*.css' -print -quit)"
+          test -z "$(find "${asset_root}" -type f -name '*.map' -print -quit)"
+          test -z "$(
+            git status --short --untracked-files=all -- "${asset_root}"
+          )"
+
+  documentation:
+    name: React documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/docs
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "20.19.0"
+          cache: npm
+          cache-dependency-path: apps/docs/package-lock.json
+      - name: Install locked documentation dependencies
+        run: npm ci
+      - name: Audit documentation dependency graph
+        run: npm run audit
+      - name: Type-check and build documentation
+        env:
+          RESURGAM_DOCS_BASE: /project-pages/
+        run: npm run ci
+      - name: Verify project-Pages output
+        run: |
+          set -euo pipefail
+          test -s build/index.html
+          test -s build/demo.html
+          test -s build/docs/getting-started.html
+          test -s build/docs/artifact-analysis.html
+          test -s build/.nojekyll
+          test -n "$(find build/assets -type f -name '*.js' -print -quit)"
+          test -n "$(find build/assets -type f -name '*.css' -print -quit)"
+          test -z "$(find build -type f -name '*.map' -print -quit)"
+          grep -Fq '/project-pages/assets/' build/index.html
+          grep -Fq 'public-investigation-demo' build/demo.html
+          if grep -RIlE 'PLAN\.md|OSINT_PLAN|REAL_REPOSITORY_AUDIT' build; then
+            exit 1
+          fi
+
+  package:
+    name: Build and smoke distributions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs:
+      - dashboard
+      - lint
+      - unit
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.11"
+      - name: Install build tools
+        run: >-
+          python -m pip install --disable-pip-version-check
+          "build==1.5.0" "twine==6.2.0"
+      - name: Build wheel and source distribution
+        run: python -m build
+      - name: Verify exact packaged dashboard assets
+        run: |
+          python - <<'PY'
+          import hashlib
+          import zipfile
+          from pathlib import Path, PurePosixPath
+
+          source_root = Path("resurgam/dashboard/assets")
+          expected = {
+              path.relative_to(source_root).as_posix(): hashlib.sha256(
+                  path.read_bytes()
+              ).hexdigest()
+              for path in source_root.rglob("*")
+              if path.is_file()
+          }
+          wheels = tuple(Path("dist").glob("*.whl"))
+          assert len(wheels) == 1, wheels
+          prefix = PurePosixPath("resurgam/dashboard/assets")
+          with zipfile.ZipFile(wheels[0]) as archive:
+              actual = {
+                  PurePosixPath(info.filename).relative_to(prefix).as_posix():
+                      hashlib.sha256(archive.read(info)).hexdigest()
+                  for info in archive.infolist()
+                  if not info.is_dir()
+                  and PurePosixPath(info.filename).is_relative_to(prefix)
+              }
+              metadata_entries = tuple(
+                  info
+                  for info in archive.infolist()
+                  if info.filename.endswith(".dist-info/METADATA")
+              )
+              assert len(metadata_entries) == 1, metadata_entries
+              metadata = archive.read(metadata_entries[0])
+
+          assert actual == expected, {
+              "missing": sorted(expected.keys() - actual.keys()),
+              "unexpected": sorted(actual.keys() - expected.keys()),
+              "changed": sorted(
+                  name
+                  for name in expected.keys() & actual.keys()
+                  if expected[name] != actual[name]
+              ),
+          }
+          assert not any(
+              marker in metadata
+              for marker in (
+                  b"PLAN.md",
+                  b"OSINT_PLAN",
+                  b"REAL_REPOSITORY_AUDIT",
+              )
+          )
+          PY
+      - name: Verify source distribution boundary
+        run: |
+          python - <<'PY'
+          import tarfile
+          from pathlib import Path
+
+          sdists = tuple(Path("dist").glob("*.tar.gz"))
+          assert len(sdists) == 1, sdists
+          with tarfile.open(sdists[0], "r:gz") as archive:
+              names = tuple(archive.getnames())
+
+          assert not any("/node_modules/" in name for name in names)
+          assert not any("/coverage/" in name for name in names)
+          internal_paths = {
+              "PLAN.md",
+              "OSINT_PLAN.md",
+              "docs/REAL_REPOSITORY_AUDIT.md",
+          }
+          assert not any(
+              any(name.endswith("/" + path) for path in internal_paths)
+              for name in names
+          )
+          assert any(name.endswith("/apps/dashboard/package-lock.json") for name in names)
+          assert any(name.endswith("/resurgam/dashboard/assets/index.html") for name in names)
+          assert any(
+              "/resurgam/dashboard/assets/assets/" in name and name.endswith(".js")
+              for name in names
+          )
+          assert any(
+              "/resurgam/dashboard/assets/assets/" in name and name.endswith(".css")
+              for name in names
+          )
+          assert not any(
+              "/resurgam/dashboard/assets/" in name and name.endswith(".map")
+              for name in names
+          )
+          PY
+      - name: Check distribution metadata
+        run: python -m twine check dist/*
+      - name: Install and smoke wheel and source distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          wheels=(dist/*.whl)
+          sdists=(dist/*.tar.gz)
+          test "${#wheels[@]}" -eq 1
+          test "${#sdists[@]}" -eq 1
+          wheel_path="$(realpath "${wheels[0]}")"
+
+          wheel_env="${RUNNER_TEMP}/resurgam-wheel"
+          sdist_env="${RUNNER_TEMP}/resurgam-sdist"
+          python -m venv "${wheel_env}"
+          python -m venv "${sdist_env}"
+          "${wheel_env}/bin/python" -m pip install \
+            --disable-pip-version-check --no-index --no-deps "${wheels[0]}"
+          "${sdist_env}/bin/python" -m pip install \
+            --disable-pip-version-check "setuptools==81.0.0"
+          "${sdist_env}/bin/python" -m pip install \
+            --disable-pip-version-check --no-index --no-deps \
+            --no-build-isolation "${sdists[0]}"
+
+          cd "${RUNNER_TEMP}"
+          "${wheel_env}/bin/resurgam" --version
+          "${sdist_env}/bin/resurgam" --version
+          "${wheel_env}/bin/resurgam" dashboard --help > /dev/null
+          "${sdist_env}/bin/resurgam" dashboard --help > /dev/null
+          "${wheel_env}/bin/python" - <<'PY'
+          from importlib.metadata import version
+          from importlib.resources import files
+
+          import resurgam
+
+          assert version("resurgam") == resurgam.__version__
+          assert (files("ghidra_scripts") / "ExportProgram.java").is_file()
+          assert (
+              files("resurgam.resources") / "sandbox.Dockerfile"
+          ).is_file()
+          assert (
+              files("resurgam.tooling") / "native_inventory_v1.py"
+          ).is_file()
+          assert (files("resurgam.tooling") / "ghidra_v1.py").is_file()
+          assert (
+              files("resurgam.resources") / "ghidra.Dockerfile"
+          ).is_file()
+          assert (
+              files("resurgam.resources") / "extract_ghidra_release.py"
+          ).is_file()
+          dashboard = files("resurgam.dashboard") / "assets"
+          assert (dashboard / "index.html").is_file()
+          bundles = tuple((dashboard / "assets").iterdir())
+          assert any(item.name.endswith(".js") for item in bundles)
+          assert any(item.name.endswith(".css") for item in bundles)
+          assert not any(item.name.endswith(".map") for item in bundles)
+          PY
+          "${sdist_env}/bin/python" - <<'PY'
+          from importlib.resources import files
+
+          dashboard = files("resurgam.dashboard") / "assets"
+          assert (dashboard / "index.html").is_file()
+          bundles = tuple((dashboard / "assets").iterdir())
+          assert any(item.name.endswith(".js") for item in bundles)
+          assert any(item.name.endswith(".css") for item in bundles)
+          assert not any(item.name.endswith(".map") for item in bundles)
+          PY
+
+          artifact_workspace="${RUNNER_TEMP}/artifact-workspace"
+          artifact_plan="${RUNNER_TEMP}/artifact-plan.json"
+          artifact_decomposition="${RUNNER_TEMP}/artifact-decomposition.json"
+          artifact_analysis="${RUNNER_TEMP}/artifact-analysis.json"
+          artifact_reconstruction="${RUNNER_TEMP}/artifact-reconstruction.json"
+          "${wheel_env}/bin/resurgam" case create artifact-smoke \
+            --workspace "${artifact_workspace}" > /dev/null
+          "${wheel_env}/bin/resurgam" artifact add "${wheel_path}" \
+            --case artifact-smoke \
+            --workspace "${artifact_workspace}" > /dev/null
+          wheel_digest="$(
+            "${wheel_env}/bin/python" -c \
+              'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+              "${wheel_path}"
+          )"
+          "${wheel_env}/bin/resurgam" artifact plan "${wheel_digest}" \
+            --case artifact-smoke \
+            --workspace "${artifact_workspace}" \
+            --capability artifact.decompose \
+            --json > "${artifact_plan}"
+          "${wheel_env}/bin/resurgam" artifact decompose "${wheel_digest}" \
+            --case artifact-smoke \
+            --workspace "${artifact_workspace}" \
+            --max-depth 2 \
+            --json > "${artifact_decomposition}"
+          "${wheel_env}/bin/resurgam" artifact analyse "${wheel_digest}" \
+            --case artifact-smoke \
+            --workspace "${artifact_workspace}" \
+            --json > "${artifact_analysis}"
+          "${wheel_env}/bin/resurgam" reconstruct \
+            --plan \
+            --case artifact-smoke \
+            --artifact "${wheel_digest}" \
+            --schema "${GITHUB_WORKSPACE}/examples/native_calculator/schema.json" \
+            --workspace "${artifact_workspace}" \
+            --json > "${artifact_reconstruction}"
+          ARTIFACT_PLAN="${artifact_plan}" \
+          ARTIFACT_DECOMPOSITION="${artifact_decomposition}" \
+          ARTIFACT_ANALYSIS="${artifact_analysis}" \
+          ARTIFACT_RECONSTRUCTION="${artifact_reconstruction}" \
+          ARTIFACT_WORKSPACE="${artifact_workspace}" \
+          ARTIFACT_WHEEL="${wheel_path}" \
+          "${wheel_env}/bin/python" - <<'PY'
+          import hashlib
+          import json
+          import os
+          import zipfile
+          from pathlib import Path
+
+          plan = json.loads(Path(os.environ["ARTIFACT_PLAN"]).read_text())
+          assert plan["plan"]["status"] == "ready"
+          assert plan["plan"]["selected_analyzer"] == "resurgam.decompose"
+
+          decomposition = json.loads(
+              Path(os.environ["ARTIFACT_DECOMPOSITION"]).read_text()
+          )["receipt"]
+          assert (
+              decomposition["schema_version"]
+              == "resurgam.recursive-decomposition.v1"
+          )
+          assert decomposition["status"] == "complete"
+          assert decomposition["counts"]["layers_executed"] == 1
+
+          wheel = Path(os.environ["ARTIFACT_WHEEL"])
+          with zipfile.ZipFile(wheel) as archive:
+              expected = {
+                  (
+                      info.filename,
+                      hashlib.sha256(archive.read(info)).hexdigest(),
+                      info.file_size,
+                      info.compress_size,
+                  )
+                  for info in archive.infolist()
+                  if not info.is_dir()
+              }
+          observed = {
+              (
+                  occurrence["member_path"],
+                  occurrence["child_sha256"],
+                  occurrence["declared_size"],
+                  occurrence["compressed_size"],
+              )
+              for occurrence in decomposition["occurrences"]
+          }
+          assert observed == expected
+
+          analysis = json.loads(
+              Path(os.environ["ARTIFACT_ANALYSIS"]).read_text()
+          )
+          tool_run = analysis["tool_runs"][0]
+          assert tool_run["analyzer"] == "resurgam.static"
+          assert tool_run["execution_kind"] == "in-process"
+          assert tool_run["output_root"] == "static"
+          assert tool_run["receipt_path"] == "receipts/static.json"
+          output = (
+              Path(os.environ["ARTIFACT_WORKSPACE"])
+              / "cases"
+              / "artifact-smoke"
+              / analysis["analysis"]["properties"]["output_path"]
+          )
+          for relative in (
+              "static/binary.json",
+              "static/functions.json",
+              "static/imports.json",
+              "static/exports.json",
+              "static/strings.json",
+              "receipts/static.json",
+          ):
+              assert (output / relative).is_file(), relative
+
+          reconstruction = json.loads(
+              Path(os.environ["ARTIFACT_RECONSTRUCTION"]).read_text()
+          )["plan"]
+          assert reconstruction["status"] == "not-applicable"
+          assert reconstruction["execution_started"] is False
+          assert reconstruction["eligibility"]["checks"]["format_supported"] is False
+          PY
+
+          "${wheel_env}/bin/resurgam" reconstruct \
+            "${GITHUB_WORKSPACE}/examples/shipping_calculator/target.py" \
+            --schema "${GITHUB_WORKSPACE}/examples/shipping_calculator/schema.json" \
+            --runs 70 \
+            --output "${RUNNER_TEMP}/wheel-clone" \
+            --workspace "${RUNNER_TEMP}/wheel-workspace" \
+            --backend local \
+            --allow-local
+          "${wheel_env}/bin/resurgam" verify \
+            "${GITHUB_WORKSPACE}/examples/shipping_calculator/target.py" \
+            "${RUNNER_TEMP}/wheel-clone/main.py" \
+            --cases "${GITHUB_WORKSPACE}/examples/shipping_calculator/cases.json" \
+            --workspace "${RUNNER_TEMP}/wheel-workspace" \
+            --backend local \
+            --allow-local
+
+  docker:
+    name: Docker sandbox smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs:
+      - lint
+      - unit
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Build linux/amd64 sandbox image
+        run: >-
+          docker buildx build
+          --platform linux/amd64
+          --load
+          --tag resurgam-sandbox:ci
+          --file docker/sandbox/Dockerfile
+          .
+      - name: Verify image platform
+        run: |
+          test "$(
+            docker image inspect resurgam-sandbox:ci \
+              --format '{{.Os}}/{{.Architecture}}'
+          )" = "linux/amd64"
+      - name: Observe shipping fixture in the real sandbox
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          observation="${RUNNER_TEMP}/docker-observation.json"
+          python -m resurgam observe \
+            --target examples/shipping_calculator/target.py \
+            --stdin '{"country":"SG","total":80,"tier":"gold"}' \
+            --image resurgam-sandbox:ci \
+            --output "${observation}" \
+            > "${RUNNER_TEMP}/docker-observation.stdout.json"
+          OBSERVATION="${observation}" python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          result = json.loads(Path(os.environ["OBSERVATION"]).read_text())
+          diagnostic = {
+              "exit_code": result["exit_code"],
+              "signal": result["signal"],
+              "timed_out": result["timed_out"],
+              "stdout": result["stdout"],
+              "stderr": result["stderr"],
+          }
+          assert result["exit_code"] == 0, diagnostic
+          assert result["signal"] is None, diagnostic
+          assert result["timed_out"] is False, diagnostic
+          assert result["stdout_capture"]["truncated"] is False, diagnostic
+          assert result["stderr_capture"]["truncated"] is False, diagnostic
+          assert result["stdout"], diagnostic
+          assert json.loads(result["stdout"]) == {
+              "discount": 8.0,
+              "shipping": 5,
+              "total": 77.0,
+          }
+          isolation = result["isolation"]
+          assert isolation["backend"] == "docker"
+          assert isolation["isolated"] is True
+          assert isolation["network_disabled"] is True
+          assert isolation["read_only_root"] is True
+          assert isolation["credentials_scrubbed"] is True
+          PY
+      - name: Inventory an owned ELF through the isolated typed tool route
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          native_target="${RUNNER_TEMP}/native-inventory-target"
+          native_workspace="${RUNNER_TEMP}/native-inventory-workspace"
+          native_plan="${RUNNER_TEMP}/native-inventory-plan.json"
+          native_analysis="${RUNNER_TEMP}/native-inventory-analysis.json"
+          native_graph="${RUNNER_TEMP}/native-inventory-graph.json"
+          native_reconstruction="${RUNNER_TEMP}/native-reconstruction-plan.json"
+
+          cc -O0 examples/native_calculator/target.c -o "${native_target}"
+          python -m resurgam case create native-inventory \
+            --workspace "${native_workspace}" > /dev/null
+          python -m resurgam artifact add "${native_target}" \
+            --case native-inventory \
+            --workspace "${native_workspace}" > /dev/null
+          native_digest="$(
+            python -c \
+              'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+              "${native_target}"
+          )"
+          python -m resurgam artifact plan "${native_digest}" \
+            --case native-inventory \
+            --workspace "${native_workspace}" \
+            --capability artifact.static-inventory \
+            --capability artifact.strings \
+            --tool resurgam.native-inventory \
+            --json > "${native_plan}"
+          python -m resurgam artifact analyse "${native_digest}" \
+            --case native-inventory \
+            --workspace "${native_workspace}" \
+            --tool-image resurgam-sandbox:ci \
+            --json > "${native_analysis}"
+          python -m resurgam reconstruct \
+            --plan \
+            --case native-inventory \
+            --artifact "${native_digest}" \
+            --schema examples/native_calculator/schema.json \
+            --workspace "${native_workspace}" \
+            --json > "${native_reconstruction}"
+          python -m resurgam graph export \
+            --case native-inventory \
+            --workspace "${native_workspace}" \
+            --output "${native_graph}" > /dev/null
+
+          NATIVE_DIGEST="${native_digest}" \
+          NATIVE_WORKSPACE="${native_workspace}" \
+          NATIVE_PLAN="${native_plan}" \
+          NATIVE_ANALYSIS="${native_analysis}" \
+          NATIVE_GRAPH="${native_graph}" \
+          NATIVE_RECONSTRUCTION="${native_reconstruction}" \
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          def load(name):
+              return json.loads(Path(os.environ[name]).read_text())
+
+          digest = os.environ["NATIVE_DIGEST"]
+          plan = load("NATIVE_PLAN")["plan"]
+          analysis = load("NATIVE_ANALYSIS")
+          graph = load("NATIVE_GRAPH")
+          reconstruction = load("NATIVE_RECONSTRUCTION")["plan"]
+
+          assert plan["status"] == "ready"
+          assert plan["selected_analyzer"] == "resurgam.native-inventory"
+          assert reconstruction["status"] == "ready"
+          assert reconstruction["execution_started"] is False
+          assert reconstruction["eligibility"]["status"] == "eligible"
+          assert all(reconstruction["eligibility"]["checks"].values())
+          tool_run = analysis["tool_runs"][0]
+          assert tool_run["analyzer"] == "resurgam.native-inventory"
+          assert tool_run["execution_kind"] == "external"
+          assert tool_run["output_root"] == "static"
+          assert tool_run["receipt_path"] == "receipts/static.json"
+          receipt = tool_run["receipt"]
+          assert receipt["schema_version"] == "resurgam.tool-run-receipt.v1"
+          assert receipt["status"] == "complete"
+          assert receipt["adapter"]["name"] == "resurgam.native-inventory"
+          assert receipt["artifact"]["sha256"] == digest
+          assert receipt["artifact"]["format"] == "elf"
+          isolation = receipt["isolation"]
+          assert isolation["backend"] == "docker"
+          assert isolation["image"] == "resurgam-sandbox:ci"
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", isolation["image_id"])
+          assert isolation["platform"] == "linux/amd64"
+          assert isolation["command"] == [
+              "/usr/local/bin/python3",
+              "-I",
+              "/opt/resurgam/adapter.py",
+          ]
+          assert isolation["filesystem_scope"] == ["adapter", "input", "request"]
+          for field in (
+              "network_disabled",
+              "read_only_root",
+              "credentials_scrubbed",
+              "capabilities_dropped",
+              "no_new_privileges",
+          ):
+              assert isolation[field] is True, field
+
+          output = (
+              Path(os.environ["NATIVE_WORKSPACE"])
+              / "cases"
+              / "native-inventory"
+              / analysis["analysis"]["properties"]["output_path"]
+          )
+          for relative in (
+              "static/binary.json",
+              "static/functions.json",
+              "static/imports.json",
+              "static/strings.json",
+              "static/result.json",
+              "receipts/static.json",
+          ):
+              assert (output / relative).is_file(), relative
+          assert json.loads((output / tool_run["receipt_path"]).read_text()) == receipt
+
+          functions = json.loads((output / "static/functions.json").read_text())
+          imports = json.loads((output / "static/imports.json").read_text())
+          strings = json.loads((output / "static/strings.json").read_text())
+          assert "main" in {item["name"] for item in functions["functions"]}
+          assert imports["imports"]
+          assert any(
+              "result" in item["value"] or "invalid input" in item["value"]
+              for item in strings["strings"]
+          )
+
+          normalization = analysis["normalization"]
+          assert normalization["selected"] is True
+          entity_ids = set(normalization["entity_ids"])
+          relationship_ids = set(normalization["relationship_ids"])
+          entities = {item["id"]: item for item in graph["entities"]}
+          relationships = {item["id"]: item for item in graph["relationships"]}
+          assert {"native-function", "native-import", "native-string"} <= {
+              entities[item]["kind"] for item in entity_ids
+          }
+          assert "main" in {entities[item]["label"] for item in entity_ids}
+          predicates = {relationships[item]["predicate"] for item in relationship_ids}
+          assert {
+              "defines-function",
+              "imports-symbol",
+              "contains-native-string",
+              "reports-function",
+              "reports-import",
+              "reports-string",
+          } <= predicates
+          for identifier in entity_ids:
+              provenance = entities[identifier]["properties"]["provenance"]
+              assert provenance
+              assert all(
+                  item["analysis_result_sha256"] == analysis["result_sha256"]
+                  and item["run_receipt_sha256"] == tool_run["receipt_sha256"]
+                  and item["output_manifest_sha256"]
+                      == tool_run["output_manifest_sha256"]
+                  for item in provenance
+              )
+          entity_evidence = {
+              (item["entity_id"], item["evidence_id"])
+              for item in graph["evidence_links"]["entities"]
+          }
+          relationship_evidence = {
+              (item["relationship_id"], item["evidence_id"])
+              for item in graph["evidence_links"]["relationships"]
+          }
+          observation_id = analysis["observation_id"]
+          assert all((item, observation_id) in entity_evidence for item in entity_ids)
+          assert all(
+              (item, observation_id) in relationship_evidence
+              for item in relationship_ids
+          )
+          PY
+      - name: Reconstruct and verify a native linux/amd64 fixture
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          native_target="${RUNNER_TEMP}/native-calculator"
+          native_clone="${RUNNER_TEMP}/native-clone"
+          native_workspace="${RUNNER_TEMP}/native-workspace"
+          cc -O2 -static -s \
+            examples/native_calculator/target.c \
+            -o "${native_target}"
+          native_description="$(file --brief "${native_target}")"
+          [[ "${native_description}" == *"ELF 64-bit"* ]]
+          [[ "${native_description}" == *"x86-64"* ]]
+          [[ "${native_description}" == *"statically linked"* ]]
+          python -m resurgam reconstruct \
+            "${native_target}" \
+            --schema examples/native_calculator/schema.json \
+            --runs 24 \
+            --output "${native_clone}" \
+            --workspace "${native_workspace}" \
+            --image resurgam-sandbox:ci
+          python -m resurgam verify \
+            "${native_target}" \
+            "${native_clone}/main.py" \
+            --cases examples/native_calculator/cases.json \
+            --workspace "${native_workspace}" \
+            --image resurgam-sandbox:ci
+
+  ghidra:
+    name: Required isolated Ghidra ELF gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs:
+      - lint
+      - unit
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Build the two reviewed linux/amd64 analyser images
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64 \
+            --load \
+            --pull \
+            --tag resurgam-sandbox:ci \
+            --file docker/sandbox/Dockerfile \
+            .
+          docker buildx build \
+            --platform linux/amd64 \
+            --load \
+            --pull \
+            --tag resurgam-ghidra:ci \
+            --file docker/ghidra/Dockerfile \
+            .
+      - name: Verify pinned Ghidra launcher as isolated user
+        run: |
+          set -euo pipefail
+          java_home="$(
+            docker run --rm \
+              --platform linux/amd64 \
+              --network none \
+              --read-only \
+              --tmpfs /tmp:rw,noexec,nosuid,nodev,size=2147483648,mode=1777 \
+              --user 65532:65532 \
+              --env HOME=/tmp \
+              --entrypoint /opt/java/openjdk/bin/java \
+              resurgam-ghidra:ci \
+              -cp /opt/ghidra/support/LaunchSupport.jar \
+              LaunchSupport /opt/ghidra -jdk_home -save
+          )"
+          test "${java_home}" = "/opt/java/openjdk"
+      - name: Analyse an owned ELF through real native and Ghidra adapters
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: .
+        run: |
+          set -euo pipefail
+          target="${RUNNER_TEMP}/ghidra-owned-target"
+          workspace="${RUNNER_TEMP}/ghidra-workspace"
+          analysis="${RUNNER_TEMP}/ghidra-analysis.json"
+          graph="${RUNNER_TEMP}/ghidra-graph.json"
+
+          cc -O0 -g -fno-pie -no-pie \
+            examples/native_calculator/target.c \
+            -o "${target}"
+          python -m resurgam case create ghidra-owned \
+            --workspace "${workspace}" > /dev/null
+          python -m resurgam artifact add "${target}" \
+            --case ghidra-owned \
+            --workspace "${workspace}" > /dev/null
+          digest="$(
+            python -c \
+              'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+              "${target}"
+          )"
+          python -m resurgam artifact analyse "${digest}" \
+            --case ghidra-owned \
+            --workspace "${workspace}" \
+            --tool-image resurgam-sandbox:ci \
+            --ghidra \
+            --ghidra-image resurgam-ghidra:ci \
+            --ghidra-timeout 900 \
+            --json > "${analysis}"
+          python -m resurgam graph export \
+            --case ghidra-owned \
+            --workspace "${workspace}" \
+            --output "${graph}" > /dev/null
+
+          GHIDRA_DIGEST="${digest}" \
+          GHIDRA_WORKSPACE="${workspace}" \
+          GHIDRA_ANALYSIS="${analysis}" \
+          GHIDRA_GRAPH="${graph}" \
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          def load(path):
+              return json.loads(Path(path).read_text())
+
+          digest = os.environ["GHIDRA_DIGEST"]
+          analysis = load(os.environ["GHIDRA_ANALYSIS"])
+          graph = load(os.environ["GHIDRA_GRAPH"])
+          output = (
+              Path(os.environ["GHIDRA_WORKSPACE"])
+              / "cases"
+              / "ghidra-owned"
+              / analysis["analysis"]["properties"]["output_path"]
+          )
+
+          runs = {item["analyzer"]: item for item in analysis["tool_runs"]}
+          assert set(runs) == {"resurgam.native-inventory", "ghidra.headless"}
+          for name, profile, scope in (
+              (
+                  "resurgam.native-inventory",
+                  "native-inventory-v1",
+                  ["adapter", "input", "request"],
+              ),
+              (
+                  "ghidra.headless",
+                  "ghidra-export-v1",
+                  ["adapter", "exporter", "input", "request"],
+              ),
+          ):
+              run = runs[name]
+              receipt = run["receipt"]
+              assert receipt["status"] == "complete"
+              assert receipt["artifact"]["sha256"] == digest
+              assert receipt["isolation"]["profile"] == profile
+              assert receipt["isolation"]["filesystem_scope"] == scope
+              assert receipt["isolation"]["network_disabled"] is True
+              assert receipt["isolation"]["read_only_root"] is True
+              assert re.fullmatch(
+                  r"sha256:[0-9a-f]{64}",
+                  receipt["isolation"]["image_id"],
+              )
+              assert load(output / run["receipt_path"]) == receipt
+
+          ghidra_run = runs["ghidra.headless"]
+          assert ghidra_run["receipt"]["isolation"]["image"] == (
+              "resurgam-ghidra:ci"
+          )
+          assert analysis["ghidra"]["isolated"] is True
+          assert analysis["ghidra"]["status"] in {"complete", "partial"}
+          assert analysis["ghidra"]["analyzer"]["ghidra_version"] == "12.1.2"
+
+          binary = load(output / "ghidra/binary.json")
+          functions = load(output / "ghidra/functions.json")["functions"]
+          main = next(item for item in functions if item["name"] == "main")
+          assert binary["sha256"].lower() == digest
+          for directory in ("cfg", "decompiled", "pcode"):
+              index = load(output / "ghidra" / directory / "index.json")
+              entry = next(
+                  item for item in index["functions"] if item["id"] == main["id"]
+              )
+              document = load(output / "ghidra" / directory / entry["file"])
+              assert document["id"] == main["id"]
+              if directory == "cfg":
+                  assert document["blocks"]
+              elif directory == "decompiled":
+                  assert entry["decompile_status"] == "complete"
+                  assert document["decompile_status"] == "complete"
+                  assert isinstance(document["code"], str) and document["code"]
+              else:
+                  assert document["instructions"]
+
+          entities = {item["id"]: item for item in graph["entities"]}
+          main_entities = [
+              item
+              for item in entities.values()
+              if item["kind"] == "native-function" and item["label"] == "main"
+          ]
+          assert len(main_entities) == 1
+          main_entity = main_entities[0]
+          assert len(main_entity["properties"]["records"]) >= 2
+          assert {
+              item["tool"]["name"]
+              for item in main_entity["properties"]["provenance"]
+          } == {"resurgam.native-inventory", "ghidra.headless"}
+          assert all(
+              item["analysis_result_sha256"] == analysis["result_sha256"]
+              for item in main_entity["properties"]["provenance"]
+          )
+          assert {
+              "calls",
+              "contains-cfg-block",
+          } <= {
+              item["predicate"] for item in graph["relationships"]
+          }
+          assert {
+              "entity_id": main_entity["id"],
+              "evidence_id": analysis["observation_id"],
+          } in graph["evidence_links"]["entities"]
+          PY
