@@ -1,0 +1,22 @@
+include CHANGELOG.md
+include CONTRIBUTING.md
+include LICENSE
+include README.md
+include SECURITY.md
+include docker/sandbox/Dockerfile
+include docker/sandbox/README.md
+include docker/ghidra/Dockerfile
+include docker/ghidra/Dockerfile.dockerignore
+include docker/ghidra/README.md
+include docs/THREAT_MODEL.md
+exclude PLAN.md
+exclude OSINT_PLAN.md
+exclude docs/REAL_REPOSITORY_AUDIT.md
+prune docs/internal
+prune internal
+recursive-include examples *.c *.json *.md *.py
+recursive-include ghidra_scripts *.java
+recursive-include apps/dashboard *.css *.html *.json *.md *.ts *.tsx
+prune apps/dashboard/node_modules
+prune apps/dashboard/coverage
+recursive-include resurgam/dashboard/assets *

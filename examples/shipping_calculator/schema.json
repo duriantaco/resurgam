@@ -1,0 +1,29 @@
+{
+  "type": "object",
+  "properties": {
+    "country": {
+      "enum": [
+        "SG",
+        "US"
+      ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 200
+    },
+    "tier": {
+      "enum": [
+        "standard",
+        "gold"
+      ]
+    }
+  },
+  "required": [
+    "country",
+    "total",
+    "tier"
+  ],
+  "additionalProperties": false
+}
+

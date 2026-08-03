@@ -1,0 +1,43 @@
+[
+  {
+    "country": "SG",
+    "total": 0,
+    "tier": "standard"
+  },
+  {
+    "country": "SG",
+    "total": 42,
+    "tier": "gold"
+  },
+  {
+    "country": "US",
+    "total": 42,
+    "tier": "standard"
+  },
+  {
+    "country": "US",
+    "total": 99,
+    "tier": "gold"
+  },
+  {
+    "country": "SG",
+    "total": 100,
+    "tier": "standard"
+  },
+  {
+    "country": "US",
+    "total": 101,
+    "tier": "gold"
+  },
+  {
+    "country": "US",
+    "total": 150,
+    "tier": "standard"
+  },
+  {
+    "country": "SG",
+    "total": 200,
+    "tier": "gold"
+  }
+]
+

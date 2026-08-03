@@ -1,0 +1,248 @@
+"""Immutable artifact ingestion and reverse-engineering bridge commands."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from resurgam.cli.common import print_json
+from resurgam.intelligence import CaseStore
+from resurgam.intelligence.decomposition import DecompositionLimits
+from resurgam.intelligence.operations import (
+    analyse_case_artifact,
+    decompose_case_artifact,
+    get_case_artifact,
+    ingest_case_artifact,
+    list_case_artifacts,
+    plan_case_artifact_analysis,
+)
+from resurgam.sandbox.config import DEFAULT_GHIDRA_IMAGE, DEFAULT_SANDBOX_IMAGE
+
+
+def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = subparsers.add_parser(
+        "artifact",
+        help="Ingest and analyse APKs, IPAs, firmware, packages, and binaries.",
+    )
+    commands = parser.add_subparsers(dest="artifact_command", required=True)
+
+    add = commands.add_parser("add", help="Content-address one supplied file.")
+    add.add_argument("path", type=Path)
+    add.add_argument("--source-uri")
+    add.add_argument("--max-size-mib", type=int, default=2048)
+    _add_case_arguments(add)
+    add.set_defaults(handler=run)
+
+    list_parser = commands.add_parser(
+        "list",
+        help="List artifacts attached to a case.",
+    )
+    _add_case_arguments(list_parser)
+    list_parser.set_defaults(handler=run)
+
+    show = commands.add_parser(
+        "show",
+        help="Show an artifact by digest, URI, or entity identifier.",
+    )
+    show.add_argument("reference")
+    _add_case_arguments(show)
+    show.set_defaults(handler=run)
+
+    analyse = commands.add_parser(
+        "analyse",
+        help="Run static inventory and optional Ghidra enrichment.",
+    )
+    analyse.add_argument(
+        "reference",
+        help="Attached digest/entity ID, or a local file to ingest first.",
+    )
+    analyse.add_argument("--ghidra", action="store_true")
+    analyse.add_argument("--ghidra-timeout", type=float, default=900)
+    analyse.add_argument(
+        "--ghidra-image",
+        default=DEFAULT_GHIDRA_IMAGE,
+        help=(
+            "Versioned linux/amd64 image used by the isolated Ghidra adapter "
+            f"(default: {DEFAULT_GHIDRA_IMAGE})."
+        ),
+    )
+    analyse.add_argument(
+        "--tool-image",
+        default=DEFAULT_SANDBOX_IMAGE,
+        help=(
+            "Versioned linux/amd64 image used by isolated artifact tools "
+            f"(default: {DEFAULT_SANDBOX_IMAGE})."
+        ),
+    )
+    _add_case_arguments(analyse)
+    analyse.set_defaults(handler=run)
+
+    decompose = commands.add_parser(
+        "decompose",
+        help="Safely materialise bounded ZIP or TAR layers into child artifacts.",
+    )
+    decompose.add_argument("reference")
+    decompose.add_argument(
+        "--max-depth",
+        type=int,
+        default=1,
+        help="Archive layers to process; depth 1 preserves one-level output.",
+    )
+    decompose.add_argument("--max-entries", type=int, default=10_000)
+    decompose.add_argument("--max-member-mib", type=int, default=128)
+    decompose.add_argument("--max-total-mib", type=int, default=512)
+    decompose.add_argument("--max-path-bytes", type=int, default=4096)
+    decompose.add_argument("--max-ratio", type=float, default=100.0)
+    decompose.add_argument("--decomposition-timeout", type=float, default=60.0)
+    _add_case_arguments(decompose)
+    decompose.set_defaults(handler=run)
+
+    plan = commands.add_parser(
+        "plan",
+        help="Plan a typed artifact capability without executing a tool.",
+    )
+    plan.add_argument("reference")
+    plan.add_argument(
+        "--capability",
+        action="append",
+        required=True,
+        help="Typed capability to request; repeat for multiple capabilities.",
+    )
+    plan.add_argument("--tool", help="Explicit registered analyser identifier.")
+    plan.add_argument(
+        "--ghidra-available",
+        action="store_true",
+        help="Declare that a later explicitly configured Ghidra route is available.",
+    )
+    _add_case_arguments(plan)
+    plan.set_defaults(handler=run)
+
+
+def run(args: argparse.Namespace) -> int:
+    if getattr(args, "max_size_mib", 1) < 1:
+        raise ValueError("--max-size-mib must be positive")
+    with CaseStore.open(args.workspace, args.case) as case:
+        if args.artifact_command == "add":
+            result: object = ingest_case_artifact(
+                case,
+                args.path,
+                source_uri=args.source_uri,
+                max_artifact_bytes=args.max_size_mib * 1024 * 1024,
+            )
+        elif args.artifact_command == "list":
+            result = {
+                "case_slug": case.slug,
+                "artifacts": list_case_artifacts(case),
+            }
+        elif args.artifact_command == "show":
+            result = get_case_artifact(case, args.reference)
+        elif args.artifact_command == "analyse":
+            reference = args.reference
+            candidate = Path(reference).expanduser()
+            if candidate.is_file():
+                ingested = ingest_case_artifact(case, candidate)
+                reference = str(ingested["artifact"]["sha256"])
+            result = analyse_case_artifact(
+                case,
+                reference,
+                ghidra=args.ghidra,
+                ghidra_timeout=args.ghidra_timeout,
+                tool_image=args.tool_image,
+                ghidra_image=args.ghidra_image,
+            )
+        elif args.artifact_command == "decompose":
+            result = decompose_case_artifact(
+                case,
+                args.reference,
+                limits=DecompositionLimits(
+                    max_depth=args.max_depth,
+                    max_entries=args.max_entries,
+                    max_member_bytes=args.max_member_mib * 1024 * 1024,
+                    max_total_bytes=args.max_total_mib * 1024 * 1024,
+                    max_path_bytes=args.max_path_bytes,
+                    max_expansion_ratio=args.max_ratio,
+                    timeout_seconds=args.decomposition_timeout,
+                ),
+            )
+        else:
+            result = plan_case_artifact_analysis(
+                case,
+                args.reference,
+                capabilities=args.capability,
+                explicit_analyzer=args.tool,
+                ghidra_available=args.ghidra_available,
+            )
+
+    if args.json:
+        print_json(result)
+    elif args.artifact_command == "list":
+        artifacts = result["artifacts"]
+        if not artifacts:
+            print("No artifacts.")
+        for record in artifacts:
+            properties = record["properties"]
+            print(
+                f"{properties['sha256']}  "
+                f"{properties['format']}  "
+                f"{properties['size']} bytes"
+            )
+    elif args.artifact_command == "add":
+        artifact = result["artifact"]
+        print(f"SHA-256: {artifact['sha256']}")
+        print(f"Format:  {artifact['format']}")
+        print(f"Stored:  {artifact['stored_path']}")
+    elif args.artifact_command == "show":
+        properties = result["properties"]
+        print(f"Entity:       {result['id']}")
+        print(f"SHA-256:      {properties['sha256']}")
+        print(f"Format:       {properties['format']}")
+        print(f"Architecture: {properties['architecture'] or 'unknown'}")
+        print(f"Size:         {properties['size']} bytes")
+    elif args.artifact_command == "analyse":
+        print(f"Analysis:    {result['analysis']['id']}")
+        print(f"Artifacts:   {result['analysis']['properties']['output_path']}")
+        ghidra = result["ghidra"]
+        if ghidra["available"]:
+            ghidra_status = str(ghidra.get("status", "available"))
+        elif ghidra["selected"]:
+            ghidra_status = "unavailable"
+        else:
+            ghidra_status = "not selected"
+        print(f"Ghidra:      {ghidra_status}")
+        for tool_run in result.get("tool_runs", ()):
+            isolation = tool_run["receipt"]["isolation"]
+            print(f"Tool:        {tool_run['analyzer']} ({isolation['backend']})")
+            print(f"Receipt:     sha256:{tool_run['receipt_sha256']}")
+    elif args.artifact_command == "decompose":
+        receipt = result["receipt"]
+        print(f"Status:      {receipt['status']}")
+        if receipt["schema_version"] == "resurgam.recursive-decomposition.v1":
+            print(f"Layers:      {receipt['counts']['layers_executed']}")
+            print(f"Artifacts:   {receipt['counts']['nodes_discovered']}")
+            print(f"Children:    {receipt['counts']['children_emitted']}")
+        else:
+            print(f"Archive:     {receipt['archive_kind'] or 'unsupported'}")
+            print(f"Children:    {receipt['counts']['children_emitted']}")
+            print(f"Skipped:     {receipt['counts']['members_skipped']}")
+        if receipt["stop_reason"] is not None:
+            print(f"Stop reason: {receipt['stop_reason']}")
+    else:
+        plan = result["plan"]
+        print(f"Status:   {plan['status']}")
+        print(f"Reason:   {plan['reason']}")
+        print(f"Plan:     sha256:{result['plan_sha256']}")
+        print(f"Analyzer: {plan['selected_analyzer'] or 'none'}")
+    return 0
+
+
+def _add_case_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--case", required=True)
+    parser.add_argument(
+        "--workspace",
+        type=Path,
+        default=Path(".resurgam"),
+    )
+    parser.add_argument("--json", action="store_true")
+
+
+__all__ = ["configure", "run"]

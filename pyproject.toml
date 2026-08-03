@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools==81.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "resurgam"
+dynamic = ["version"]
+description = "Technical OSINT, reverse engineering, and verified reconstruction"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{name = "Resurgam contributors"}]
+keywords = [
+  "osint",
+  "technical-intelligence",
+  "reverse-engineering",
+  "artifact-analysis",
+  "vulnerability-intelligence",
+  "differential-testing",
+  "program-synthesis",
+]
+dependencies = []
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Information Technology",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Security",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.optional-dependencies]
+dev = [
+  "build==1.5.0",
+  "ruff==0.15.6",
+  "twine==6.2.0",
+]
+
+[project.scripts]
+resurgam = "resurgam.cli.app:main"
+
+[tool.setuptools.packages.find]
+include = ["resurgam*", "ghidra_scripts*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "resurgam.__version__"}
+
+[tool.setuptools.package-data]
+ghidra_scripts = ["*.java"]
+resurgam = ["py.typed"]
+"resurgam.resources" = [
+  "sandbox.Dockerfile",
+  "ghidra.Dockerfile",
+  "extract_ghidra_release.py",
+]
+"resurgam.dashboard" = [
+  "assets/index.html",
+  "assets/assets/*",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

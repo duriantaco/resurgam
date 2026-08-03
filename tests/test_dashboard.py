@@ -1,0 +1,524 @@
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import http.client
+import io
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from resurgam._json import strict_json_loads
+from resurgam.cli.app import build_parser
+from resurgam.cli.dashboard import run as run_dashboard
+from resurgam.dashboard.repository import (
+    DashboardQueryError,
+    DashboardRepository,
+    PageRequest,
+)
+from resurgam.dashboard.server import create_dashboard_server
+from resurgam.intelligence import (
+    CaseStore,
+    Entity,
+    Finding,
+    Observation,
+    Relationship,
+)
+
+
+TOKEN = "A" * 43
+
+
+class DashboardRepositoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.workspace = Path(self.temporary.name) / "workspace"
+        self.records = _create_case(self.workspace)
+        self.repository = DashboardRepository(
+            self.workspace,
+            "demo",
+            cursor_secret=b"c" * 32,
+        )
+
+    def test_case_and_pages_are_versioned_and_project_sensitive_fields(self) -> None:
+        summary = self.repository.case()
+        self.assertEqual(summary["schema_version"], "resurgam.dashboard.case.v1")
+        self.assertEqual(summary["case"]["case_slug"], "demo")
+
+        artifacts = self.repository.artifacts(PageRequest())
+        self.assertEqual(
+            artifacts["schema_version"],
+            "resurgam.dashboard.artifacts-page.v1",
+        )
+        artifact = artifacts["items"][0]
+        self.assertEqual(artifact["sha256"], "1" * 64)
+        self.assertNotIn("stored_path", artifact)
+        self.assertNotIn("properties", artifact)
+
+        observations = self.repository.observations(PageRequest())
+        observation = observations["items"][0]
+        self.assertEqual(observation["source_uri"], "https://example.test/path")
+        self.assertNotIn("token=secret", canonical(observations))
+
+    def test_cursor_is_bound_to_case_endpoint_and_filters(self) -> None:
+        first = self.repository.entities(PageRequest(limit=1))
+        cursor = first["page"]["next_cursor"]
+        self.assertIsInstance(cursor, str)
+        second = self.repository.entities(PageRequest(limit=1, cursor=cursor))
+        self.assertNotEqual(first["items"], second["items"])
+
+        with self.assertRaisesRegex(DashboardQueryError, "does not match"):
+            self.repository.artifacts(PageRequest(limit=1, cursor=cursor))
+        with self.assertRaisesRegex(DashboardQueryError, "does not match"):
+            self.repository.entities(
+                PageRequest(limit=1, cursor=cursor),
+                kind="artifact",
+            )
+
+    def test_graph_is_bounded_to_overview_or_one_hop(self) -> None:
+        overview = self.repository.graph(PageRequest(limit=2))
+        self.assertEqual(overview["depth"], 0)
+        self.assertLessEqual(len(overview["nodes"]), 2)
+
+        focused = self.repository.graph(
+            PageRequest(limit=10),
+            focus=self.records["artifact"].id,
+            depth=1,
+        )
+        self.assertEqual(focused["focus"], self.records["artifact"].id)
+        self.assertTrue(focused["edges"])
+        self.assertIn(
+            self.records["artifact"].id,
+            {node["id"] for node in focused["nodes"]},
+        )
+        with self.assertRaisesRegex(DashboardQueryError, "zero or one"):
+            self.repository.graph(PageRequest(), depth=2)
+
+    def test_analysis_and_tool_run_are_whitelisted_summaries(self) -> None:
+        analyses = self.repository.analyses(PageRequest())
+        analysis = analyses["items"][0]
+        self.assertEqual(analysis["status"], "complete")
+        self.assertEqual(analysis["artifact_id"], self.records["artifact"].id)
+        self.assertNotIn("output_path", canonical(analysis))
+        self.assertNotIn("private-image", canonical(analysis))
+
+        tool_runs = self.repository.tool_runs(PageRequest())
+        tool = tool_runs["items"][0]
+        self.assertEqual(tool["tool"], "resurgam.static")
+        self.assertEqual(tool["status"], "complete")
+        self.assertTrue(tool["receipt_available"])
+        self.assertNotIn("prefix", canonical(tool))
+        self.assertNotIn("private-image", canonical(tool))
+
+    def test_page_limits_fail_closed(self) -> None:
+        for limit in (0, 501, True):
+            with self.subTest(limit=limit):
+                with self.assertRaises(DashboardQueryError):
+                    PageRequest(limit=limit)
+
+
+class DashboardServerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.workspace = root / "workspace"
+        self.records = _create_case(self.workspace)
+        self.assets = root / "assets"
+        (self.assets / "assets").mkdir(parents=True)
+        (self.assets / "index.html").write_text(
+            '<!doctype html><div id="root"></div><script src="./assets/app.js"></script>',
+            encoding="utf-8",
+        )
+        (self.assets / "assets" / "app.js").write_text(
+            "document.body.dataset.ready = 'yes';",
+            encoding="utf-8",
+        )
+        self.server = create_dashboard_server(
+            self.workspace,
+            "demo",
+            token=TOKEN,
+            assets_root=self.assets,
+        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop_server)
+
+    def _stop_server(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def test_static_assets_are_local_hardened_and_do_not_contain_token(self) -> None:
+        status, headers, payload = self._request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertNotIn(TOKEN.encode("ascii"), payload)
+        self.assertIn("default-src 'none'", headers["content-security-policy"])
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertEqual(headers["server"], "ResurgamDashboard/1")
+        self.assertNotIn("access-control-allow-origin", headers)
+
+        status, _, javascript = self._request("GET", "/assets/app.js")
+        self.assertEqual(status, 200)
+        self.assertIn(b"dataset.ready", javascript)
+
+    def test_api_requires_token_exact_host_and_same_origin(self) -> None:
+        path = "/api/v1/cases/demo"
+        status, _, body = self._request("GET", path)
+        self.assertEqual(status, 401)
+        self.assertEqual(strict_json_loads(body)["error"]["code"], "unauthorized")
+
+        status, _, _ = self._request(
+            "GET",
+            path,
+            headers={"Authorization": f"Bearer {TOKEN}", "Origin": "https://evil.test"},
+        )
+        self.assertEqual(status, 403)
+
+        status, _, _ = self._request_with_host(
+            "GET",
+            path,
+            host="evil.test",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+        self.assertEqual(status, 421)
+
+        status, _, body = self._request(
+            "GET",
+            path,
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "Origin": self.server.origin,
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(strict_json_loads(body)["case"]["case_slug"], "demo")
+
+    def test_api_rejects_other_cases_mutation_and_invalid_queries(self) -> None:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        status, _, body = self._request(
+            "GET", "/api/v1/cases/sibling", headers=headers
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(strict_json_loads(body)["error"]["code"], "case_not_found")
+
+        status, response_headers, _ = self._request(
+            "POST", "/api/v1/cases/demo", headers=headers
+        )
+        self.assertEqual(status, 405)
+        self.assertEqual(response_headers["allow"], "GET, HEAD")
+
+        for query in ("limit=0", "limit=501", "unknown=x", "limit=2&limit=3"):
+            with self.subTest(query=query):
+                status, _, _ = self._request(
+                    "GET",
+                    f"/api/v1/cases/demo/entities?{query}",
+                    headers=headers,
+                )
+                self.assertEqual(status, 400)
+
+    def test_api_exposes_only_semantic_case_bound_ghidra_routes(self) -> None:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        analysis_id = self.records["analysis"].id
+        reader = mock.Mock()
+        reader.function_summaries.return_value = {
+            "schema_version": "resurgam.dashboard.ghidra-functions.v1",
+            "analysis_id": analysis_id,
+            "result_sha256": "2" * 64,
+            "items": [],
+            "page": {
+                "offset": 4,
+                "limit": 2,
+                "returned": 0,
+                "total": 4,
+                "next_offset": None,
+            },
+        }
+        with mock.patch(
+            "resurgam.dashboard.server.GhidraDocuments.for_analysis",
+            return_value=reader,
+        ):
+            status, _, body = self._request(
+                "GET",
+                (
+                    f"/api/v1/cases/demo/analyses/{analysis_id}"
+                    "/ghidra/functions?offset=4&limit=2"
+                ),
+                headers=headers,
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            strict_json_loads(body)["schema_version"],
+            "resurgam.dashboard.ghidra-functions.v1",
+        )
+        reader.function_summaries.assert_called_once_with(offset=4, limit=2)
+        self.server.ghidra_readers.clear()
+
+        status, _, body = self._request(
+            "GET",
+            f"/api/v1/cases/demo/analyses/{analysis_id}/ghidra/functions",
+            headers=headers,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(
+            strict_json_loads(body)["error"]["code"],
+            "ghidra_document_unavailable",
+        )
+
+        status, _, _ = self._request(
+            "GET",
+            f"/api/v1/cases/demo/analyses/{analysis_id}/ghidra/files/private",
+            headers=headers,
+        )
+        self.assertEqual(status, 404)
+
+    def test_api_requests_do_not_modify_case_database(self) -> None:
+        database = self.workspace / "cases" / "demo" / "case.sqlite3"
+        before = _sha256(database)
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        for endpoint in (
+            "",
+            "/entities?limit=1",
+            "/graph?limit=10",
+            "/artifacts",
+            "/analyses",
+            "/findings",
+            "/observations",
+            "/tool-runs",
+        ):
+            status, _, _ = self._request(
+                "GET", f"/api/v1/cases/demo{endpoint}", headers=headers
+            )
+            self.assertEqual(status, 200, endpoint)
+        self.assertEqual(_sha256(database), before)
+
+    def test_head_and_asset_path_attacks_are_bounded(self) -> None:
+        status, headers, body = self._request("HEAD", "/")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertGreater(int(headers["content-length"]), 0)
+
+        status, _, _ = self._request("GET", "/assets/%2e%2e/index.html")
+        self.assertEqual(status, 404)
+
+        outside = Path(self.temporary.name) / "outside"
+        outside.write_text("secret", encoding="utf-8")
+        link = self.assets / "assets" / "link.js"
+        link.symlink_to(outside)
+        status, _, body = self._request("GET", "/assets/link.js")
+        self.assertEqual(status, 404)
+        self.assertNotIn(b"secret", body)
+
+        hardlink = self.assets / "assets" / "hard.js"
+        os.link(outside, hardlink)
+        status, _, body = self._request("GET", "/assets/hard.js")
+        self.assertEqual(status, 404)
+        self.assertNotIn(b"secret", body)
+
+        nested = self.assets / "assets" / "nested"
+        nested.symlink_to(Path(self.temporary.name))
+        status, _, body = self._request("GET", "/assets/nested/outside")
+        self.assertEqual(status, 404)
+        self.assertNotIn(b"secret", body)
+
+        status, _, _ = self._request("GET", "/assets/missing.js")
+        self.assertEqual(status, 404)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, dict[str, str], bytes]:
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.server.server_address[1], timeout=5
+        )
+        try:
+            connection.request(method, path, headers=headers or {})
+            response = connection.getresponse()
+            return (
+                response.status,
+                {name.lower(): value for name, value in response.getheaders()},
+                response.read(),
+            )
+        finally:
+            connection.close()
+
+    def _request_with_host(
+        self,
+        method: str,
+        path: str,
+        *,
+        host: str,
+        headers: dict[str, str],
+    ) -> tuple[int, dict[str, str], bytes]:
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.server.server_address[1], timeout=5
+        )
+        try:
+            connection.putrequest(method, path, skip_host=True)
+            connection.putheader("Host", host)
+            for name, value in headers.items():
+                connection.putheader(name, value)
+            connection.endheaders()
+            response = connection.getresponse()
+            return (
+                response.status,
+                {name.lower(): value for name, value in response.getheaders()},
+                response.read(),
+            )
+        finally:
+            connection.close()
+
+
+class DashboardCliTests(unittest.TestCase):
+    def test_parser_exposes_read_only_dashboard_command(self) -> None:
+        arguments = build_parser().parse_args(
+            ["dashboard", "--case", "demo", "--no-open"]
+        )
+        self.assertEqual(arguments.case, "demo")
+        self.assertTrue(arguments.no_open)
+
+    def test_cli_prints_launch_url_and_closes_server(self) -> None:
+        fake = mock.Mock()
+        fake.launch_url = f"http://127.0.0.1:1234/?case=demo#token={TOKEN}"
+        arguments = build_parser().parse_args(
+            ["dashboard", "--case", "demo", "--no-open"]
+        )
+        output = io.StringIO()
+        with (
+            mock.patch(
+                "resurgam.cli.dashboard.create_dashboard_server",
+                return_value=fake,
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(run_dashboard(arguments), 0)
+        fake.serve_forever.assert_called_once_with(poll_interval=0.25)
+        fake.server_close.assert_called_once_with()
+        self.assertIn("read-only local session", output.getvalue())
+
+
+def _create_case(workspace: Path) -> dict[str, Entity]:
+    artifact = Entity(
+        kind="artifact",
+        key="urn:sha256:" + "1" * 64,
+        label="owned fixture",
+        properties={
+            "sha256": "1" * 64,
+            "format": "elf",
+            "architecture": "x86-64",
+            "size": 123,
+            "stored_path": "/private/secret/artifact",
+        },
+    )
+    analysis = Entity(
+        kind="analysis",
+        key="urn:resurgam:analysis:" + "2" * 64,
+        label="owned analysis",
+        properties={
+            "artifact_sha256": "1" * 64,
+            "result_sha256": "2" * 64,
+            "output_sha256": "3" * 64,
+            "output_path": "/private/secret/output",
+            "analyzer_results": [
+                {
+                    "analyzer_name": "resurgam.static",
+                    "analyzer_version": "1",
+                    "status": "complete",
+                    "requested_capabilities": ["artifact.static-inventory"],
+                    "completed_capabilities": ["artifact.static-inventory"],
+                    "warnings": [],
+                }
+            ],
+            "ghidra": {"selected": False, "available": False},
+            "tool_runs": [
+                {
+                    "analyzer": "resurgam.static",
+                    "execution_kind": "in-process",
+                    "receipt_sha256": "4" * 64,
+                    "analyzer_metadata": {"version": "1"},
+                    "receipt": {
+                        "status": "complete",
+                        "image": "private-image:latest",
+                        "isolation": {
+                            "backend": "in-process",
+                            "isolated": False,
+                            "network_disabled": False,
+                            "read_only_root": False,
+                        },
+                        "stdout": {
+                            "sha256": "5" * 64,
+                            "total_bytes": 9,
+                            "captured_bytes": 9,
+                            "prefix": "sensitive output",
+                            "truncated": False,
+                        },
+                    },
+                }
+            ],
+        },
+    )
+    domain = Entity(
+        kind="domain",
+        key="example.test",
+        label="example.test",
+        properties={},
+    )
+    observation = Observation(
+        collector="fixture",
+        version="1",
+        mode="supplied",
+        source_uri="https://example.test/path?token=secret",
+        retrieved_at="2026-08-02T00:00:00Z",
+        raw_sha256="6" * 64,
+        properties={"secret": "do not project"},
+    )
+    relation = Relationship(
+        source_id=artifact.id,
+        predicate="analysed-by",
+        target_id=analysis.id,
+        properties={"output_path": "/secret"},
+    )
+    finding = Finding(
+        title="Owned test finding",
+        category="test",
+        status="candidate",
+        severity="informational",
+        entity_ids=(artifact.id,),
+        evidence_ids=(observation.id,),
+        details="Evidence-backed fixture only.",
+    )
+    with CaseStore.create(workspace, "demo") as case:
+        case.add_entity(artifact)
+        case.add_entity(analysis)
+        case.add_entity(domain)
+        case.add_observation(observation)
+        case.add_relationship(relation)
+        case.link_entity_evidence(artifact.id, observation.id)
+        case.link_relationship_evidence(relation.id, observation.id)
+        case.add_finding(finding)
+    return {"artifact": artifact, "analysis": analysis, "domain": domain}
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(64 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def canonical(value: object) -> str:
+    from resurgam._json import canonical_json
+
+    return canonical_json(value)
+
+
+if __name__ == "__main__":
+    unittest.main()
