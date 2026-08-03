@@ -1,0 +1,51 @@
+# Resurgam dashboard
+
+The dashboard is a read-only React and TypeScript analyst workbench. It is served by the
+process started with `resurgam dashboard --case CASE`; it does not read SQLite, artifacts, or
+analysis directories directly.
+
+## Development
+
+The supported runtime is Node.js 20.19 or newer.
+
+```bash
+npm ci
+npm run dev
+```
+
+For development, Vite proxies `/api` to `http://127.0.0.1:8765`. Override that loopback target
+with `RESURGAM_DASHBOARD_API_PROXY` when the Python server uses another port.
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+The production build writes hashed assets to `../../resurgam/dashboard/assets` for Python
+packaging. There are no CDN resources, telemetry calls, or active-operation controls.
+
+## Browser contract
+
+The Python launcher opens `/?case={slug}#token={token}`. The app accepts only a 43-character
+base64url launch token, removes it from browser history immediately, and retains it in memory
+only. Every API request sends the token as a bearer credential to the same origin.
+
+The versioned, case-scoped API is GET-only:
+
+| Route | Dashboard projection |
+| --- | --- |
+| `/api/v1/cases/{slug}` | Case summary and counts |
+| `/api/v1/cases/{slug}/graph` | Bounded overview or one-hop focused neighborhood |
+| `/api/v1/cases/{slug}/artifacts` | Content-addressed artifact summaries |
+| `/api/v1/cases/{slug}/analyses` | Analyzer and Ghidra status summaries |
+| `/api/v1/cases/{slug}/findings` | Assessed claims and evidence identifiers |
+| `/api/v1/cases/{slug}/observations` | Collection provenance |
+| `/api/v1/cases/{slug}/tool-runs` | Bounded execution receipts |
+| `/api/v1/cases/{slug}/analyses/{id}/ghidra/...` | Verified semantic functions, imports, strings, calls, decompilation, CFG, and p-code |
+
+List responses use opaque cursor pagination. Browser projections are allowlisted and exclude
+private filesystem paths, artifact bytes, raw tool streams, and arbitrary analysis files. Ghidra
+views resolve only case-bound analysis and indexed function identifiers after manifest validation;
+decompilation is capped and the structured documents are paged.
