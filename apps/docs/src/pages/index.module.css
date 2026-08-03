@@ -1,0 +1,222 @@
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+  background:
+    linear-gradient(var(--resurgam-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--resurgam-grid) 1px, transparent 1px),
+    radial-gradient(circle at 76% 16%, rgb(32 168 154 / 18%), transparent 35%);
+  background-size: 32px 32px, 32px 32px, auto;
+}
+
+.heroInner,
+.targetSection,
+.surfaceSection,
+.boundary {
+  width: min(1120px, calc(100% - 2rem));
+  margin: 0 auto;
+}
+
+.targetSection {
+  padding: clamp(4rem, 8vw, 7rem) 0 0;
+}
+
+.targetGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-top: 2rem;
+}
+
+.targetGrid article {
+  padding: 1.2rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 12px;
+  background: var(--ifm-background-surface-color);
+}
+
+.targetGrid h3 {
+  margin: 0 0 0.45rem;
+  font-size: 1rem;
+}
+
+.targetGrid p,
+.targetBoundary {
+  margin: 0;
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.targetBoundary {
+  margin-top: 1rem;
+  padding-left: 1rem;
+  border-left: 2px solid #e9ad58;
+}
+
+.heroInner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.55fr);
+  align-items: center;
+  gap: clamp(2rem, 6vw, 5rem);
+  padding: clamp(5rem, 11vw, 9rem) 0;
+}
+
+.heroCopy {
+  min-width: 0;
+}
+
+.hero h1 {
+  max-width: 760px;
+  margin: 0;
+  font-size: clamp(3rem, 7vw, 5.8rem);
+  line-height: 0.96;
+  letter-spacing: -0.065em;
+}
+
+.brandPanel {
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 22px;
+  background: #f7f7f7;
+  box-shadow: 0 28px 80px rgb(0 0 0 / 28%);
+}
+
+.brandLogo {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.kicker {
+  margin-bottom: 1rem;
+  color: var(--ifm-color-primary-light);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.lede {
+  max-width: 720px;
+  margin: 1.75rem 0 0;
+  color: var(--ifm-color-content-secondary);
+  font-size: clamp(1.05rem, 2vw, 1.3rem);
+  line-height: 1.7;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 2rem;
+}
+
+.surfaceSection {
+  padding: clamp(4rem, 8vw, 7rem) 0;
+}
+
+.sectionIntro {
+  max-width: 720px;
+}
+
+.sectionIntro h2,
+.boundary h2 {
+  margin-bottom: 1rem;
+  font-size: clamp(2rem, 4vw, 3.25rem);
+  letter-spacing: -0.045em;
+}
+
+.sectionIntro > p:last-child,
+.boundary > p {
+  color: var(--ifm-color-content-secondary);
+  line-height: 1.7;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2.5rem;
+}
+
+.card {
+  min-height: 260px;
+  padding: 1.5rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 14px;
+  background: linear-gradient(145deg, var(--ifm-background-surface-color), transparent);
+}
+
+.card > span {
+  color: var(--ifm-color-primary-light);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.card h3 {
+  margin: 3.5rem 0 0.8rem;
+  letter-spacing: -0.035em;
+}
+
+.card p {
+  margin: 0;
+  color: var(--ifm-color-content-secondary);
+  line-height: 1.65;
+}
+
+.boundary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem 3rem;
+  margin-bottom: 6rem;
+  padding: clamp(2rem, 5vw, 4rem);
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-left: 3px solid var(--ifm-color-primary);
+  border-radius: 14px;
+  background: var(--ifm-background-surface-color);
+}
+
+.boundary h2,
+.boundary .kicker {
+  margin-bottom: 0;
+}
+
+.boundary > a {
+  grid-column: 2;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .heroInner {
+    grid-template-columns: 1fr;
+  }
+
+  .brandPanel {
+    width: min(320px, 82vw);
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .grid,
+  .targetGrid,
+  .boundary {
+    grid-template-columns: 1fr;
+  }
+
+  .card {
+    min-height: 0;
+  }
+
+  .card h3 {
+    margin-top: 2rem;
+  }
+
+  .boundary > a {
+    grid-column: 1;
+  }
+}

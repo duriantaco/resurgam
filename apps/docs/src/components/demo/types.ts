@@ -1,0 +1,116 @@
+export type ClaimStrength = "observed" | "inferred" | "unresolved";
+
+export type DemoTab =
+  | "web-surface"
+  | "release-artifact"
+  | "graph"
+  | "evidence"
+  | "reproduce";
+
+export interface EvidenceRecord {
+  readonly id: string;
+  readonly collector: string;
+  readonly mode: "passive" | "supplied" | "derived";
+  readonly sourceUri: string;
+  readonly capturedAt: string;
+  readonly rawSha256: string;
+  readonly summary: string;
+}
+
+export interface ClaimRecord {
+  readonly id: string;
+  readonly section: "web" | "release";
+  readonly title: string;
+  readonly strength: ClaimStrength;
+  readonly detail: string;
+  readonly evidenceIds: readonly string[];
+}
+
+export interface GraphNodeRecord {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: string;
+  readonly x: number;
+  readonly y: number;
+  readonly evidenceIds: readonly string[];
+  readonly detail: string;
+}
+
+export interface GraphEdgeRecord {
+  readonly source: string;
+  readonly target: string;
+  readonly predicate: string;
+  readonly evidenceIds: readonly string[];
+}
+
+export interface DemoCase {
+  readonly schemaVersion: "resurgam.public-demo.v1";
+  readonly caseSlug: string;
+  readonly title: string;
+  readonly target: string;
+  readonly capturedAt: string;
+  readonly question: string;
+  readonly answer: string;
+  readonly findingContext: string;
+  readonly counts: {
+    readonly entities: number;
+    readonly relationships: number;
+    readonly observations: number;
+    readonly findings: number;
+  };
+  readonly web: {
+    readonly url: string;
+    readonly status: number;
+    readonly bodyBytes: number;
+    readonly bodySha256: string;
+    readonly addresses: readonly string[];
+    readonly server: string;
+    readonly tls: {
+      readonly subject: string;
+      readonly issuer: string;
+      readonly validFrom: string;
+      readonly validUntil: string;
+      readonly sans: readonly string[];
+      readonly sha256: string;
+    };
+    readonly selectedHeaders: readonly {
+      readonly name: string;
+      readonly value: string;
+    }[];
+    readonly technologies: readonly {
+      readonly name: string;
+      readonly category: string;
+      readonly confidence: "high" | "medium";
+      readonly indicators: readonly string[];
+    }[];
+  };
+  readonly artifact: {
+    readonly name: string;
+    readonly version: string;
+    readonly filename: string;
+    readonly sourceUrl: string;
+    readonly sha256: string;
+    readonly size: number;
+    readonly format: string;
+    readonly memberOccurrences: number;
+    readonly uniqueMembers: number;
+    readonly duplicateOccurrences: number;
+    readonly expandedBytes: number;
+    readonly skippedMembers: number;
+  };
+  readonly release: {
+    readonly repository: string;
+    readonly repositoryUrl: string;
+    readonly tag: string;
+    readonly releaseUrl: string;
+    readonly publishedAt: string;
+    readonly releaseCount: number;
+    readonly pageAssetCount: number;
+    readonly selectedReleaseAssetCount: number;
+  };
+  readonly claims: readonly ClaimRecord[];
+  readonly evidence: readonly EvidenceRecord[];
+  readonly graphNodes: readonly GraphNodeRecord[];
+  readonly graphEdges: readonly GraphEdgeRecord[];
+  readonly commands: readonly string[];
+}

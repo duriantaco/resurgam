@@ -1,0 +1,252 @@
+---
+title: Reproduce the OWASP Juice Shop investigation
+description: Build a real evidence case from the Juice Shop documentation site, public releases, and a checksum-pinned source archive.
+---
+
+# Reproduce the OWASP Juice Shop investigation
+
+This is the primary Resurgam tutorial. It uses an openly documented,
+permissibly licensed project and keeps three evidence sources distinct:
+
+| Input | Why it is a Resurgam target |
+| --- | --- |
+| `juice-shop.github.io` | The public project documentation site: bounded HTTPS-root, TLS, DNS, and response evidence |
+| `juice-shop/juice-shop` | The public repository identifier and its published GitHub release metadata |
+| GitHub-generated archive for the official `v20.1.1` tag | Exact software bytes supplied by the operator for content-addressed decomposition |
+
+[OWASP Juice Shop](https://owasp.org/www-project-juice-shop/) is intentionally
+vulnerable training software released under the MIT License. That upstream fact
+is not a Resurgam discovery. This tutorial performs no exploitation and the
+reference case has zero findings.
+
+The [interactive public case](/demo) replays the captured result without making
+network requests from your browser. The steps below create the corresponding
+private local case.
+
+## 1. Install Resurgam
+
+Resurgam requires Python 3.11 or newer. From the repository root:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+```
+
+Docker and Ghidra are not needed. Ghidra is optional enrichment for supported
+compiled native binaries; it does not inspect a website and is not useful for
+this JavaScript/TypeScript source archive.
+
+## 2. Create the case
+
+```bash
+resurgam case create juice-shop-public
+```
+
+A case is the local provenance boundary. By default this one lives under
+`.resurgam/cases/juice-shop-public` with private filesystem permissions. If it
+already exists, choose a new slug and use it consistently below.
+
+## 3. Capture the documentation website
+
+```bash
+resurgam collect domain juice-shop.github.io \
+  --case juice-shop-public \
+  --collector dns \
+  --collector web-surface
+```
+
+This explicitly performs two operations:
+
+- `dns` asks the system resolver for current public A/AAAA answers.
+- `web-surface` rejects non-global resolution, verifies the TLS peer, and makes
+  one bounded request to `https://juice-shop.github.io/`. It retains selected
+  response metadata and a body digest, not the response body.
+
+The web request has a ten-second timeout, a 512 KiB response limit, and may
+redirect only within the same HTTPS origin. It does not crawl links or paths,
+run JavaScript, enumerate subdomains, scan ports, or access a private backend.
+It is direct target contact, so `web-surface` must be selected explicitly.
+
+The reference capture completed at `2026-08-03T13:45:20Z` and observed:
+
+```text
+DNS IPv4 addresses:  185.199.108.153
+                     185.199.109.153
+                     185.199.110.153
+                     185.199.111.153
+HTTPS status:        200
+Server header:       GitHub.com
+Response bytes:      16149
+Response SHA-256:    4349bc4b78b66cedc80465022f3ebd1fd39e4cbcdb021afa9aeb0a347f958db4
+TLS leaf SHA-256:    32491b26bfaf7bfb556029ef32299ac4374db34d09eecd4ffd01f21b2c5a8567
+TLS issuer:          Let's Encrypt YR2
+Technology signals: none
+```
+
+`Technology signals: none` means only that the current detector found no
+supported direct marker in this response. It does not mean the site has no
+framework or hosting stack. DNS, certificates, headers, and body digests are
+timestamped observations and may change.
+
+## 4. Collect the public release history
+
+```bash
+resurgam collect repository juice-shop/juice-shop \
+  --case juice-shop-public \
+  --collector github-releases
+```
+
+The reference capture retained the first bounded page: 100 releases and 1,715
+release assets. The collection command reported continuation metadata because
+additional pages exist. The newest release on that page was `v20.1.1`, published at
+`2026-06-23T23:08:27Z`.
+
+This is release metadata, not proof that separately supplied bytes came from a
+particular commit. The current case export does not persist the continuation
+warning, so preserve the immediate command result when pagination matters.
+
+## 5. Supply and decompose the pinned source archive
+
+Download GitHub's generated archive for the official tag, enforce a small
+bound, and verify the exact bytes before adding them:
+
+```bash
+python - <<'PY'
+from hashlib import sha256
+from pathlib import Path
+from urllib.request import urlopen
+
+url = "https://github.com/juice-shop/juice-shop/archive/refs/tags/v20.1.1.tar.gz"
+expected = "4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911"
+archive = Path("juice-shop-v20.1.1-source.tar.gz")
+if archive.exists():
+    raise SystemExit(f"refusing to overwrite existing path: {archive}")
+payload = urlopen(url, timeout=30).read(20 * 1024 * 1024 + 1)
+if len(payload) > 20 * 1024 * 1024:
+    raise SystemExit("archive exceeds the tutorial's 20 MiB download limit")
+actual = sha256(payload).hexdigest()
+if actual != expected:
+    raise SystemExit(f"archive digest mismatch: {actual}")
+archive.write_bytes(payload)
+print(f"verified {archive}: sha256:{actual}")
+PY
+```
+
+GitHub [generates source archives on request](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives),
+and tag movement or future compression changes can alter downloaded bytes. A
+digest mismatch is therefore a stop condition, not permission to replace the
+expected hash silently; record a new capture if the upstream archive changes.
+
+Add and decompose those verified bytes:
+
+```bash
+DIGEST=4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911
+SOURCE_URL=https://github.com/juice-shop/juice-shop/archive/refs/tags/v20.1.1.tar.gz
+
+resurgam artifact add juice-shop-v20.1.1-source.tar.gz \
+  --case juice-shop-public \
+  --source-uri "$SOURCE_URL"
+resurgam artifact decompose "$DIGEST" \
+  --case juice-shop-public \
+  --max-depth 1
+```
+
+The bytes pinned by this capture produced this deterministic result:
+
+```text
+Compressed bytes:         17315630
+Archive entries:              1450
+Regular/member occurrences:   1274
+Unique child digests:          1241
+Duplicate occurrences:          33
+Expanded bytes:            28534420
+Skipped members:                  0
+Status:                     complete
+```
+
+Directory and other non-regular archive entries explain why the archive-entry
+count is larger than the emitted member count. Duplicate content is stored once
+while every occurrence retains its own `contains` relationship. Members are
+streamed into the content-addressed store; they are not written to arbitrary
+paths or executed.
+
+## 6. Inspect what the case actually proves
+
+```bash
+resurgam graph export \
+  --case juice-shop-public \
+  --output juice-shop-public.json
+resurgam case show juice-shop-public
+resurgam dashboard --case juice-shop-public
+```
+
+`dashboard` stays in the foreground. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> before
+running the optional commands below.
+
+The captured reference case has this exact top-level shape:
+
+```text
+Case:          juice-shop-public
+Entities:      3066
+Relationships: 3096
+Observations:  5
+Findings:      0
+```
+
+Fresh DNS, TLS, HTTP, and release collection can change these totals. The
+archive decomposition is deterministic only when the downloaded bytes still
+match the pinned SHA-256.
+
+The graph contains one domain, four public IP entities, one web service, one
+TLS certificate, one repository, 100 releases, 1,715 release assets, 1,242
+artifact entities, and one decomposition record. Its relationships include four
+`resolves-to`, one `exposes`, one `presents-certificate`, 100 `publishes`,
+1,715 `has-asset`, 1,274 `contains`, and one `analysed-by` edge.
+
+The local dashboard is a read-only projection of this private case. Its full
+loopback URL contains a temporary token; do not expose it through a proxy or
+tunnel. The public `/demo` page is a static replay and never receives your case
+database or artifacts.
+
+## The important truth boundaries
+
+- OWASP documents Juice Shop as intentionally vulnerable. Resurgam did not
+  discover those vulnerabilities, and this case makes no vulnerability claim.
+- The website observation covers the public documentation root, not the
+  running application, every route, or any private service.
+- Matching the `v20.1.1` tag name and source URL supports an investigation lead;
+  Resurgam does not invent a source-provenance relationship unless stored
+  evidence establishes one.
+- A header, package string, release name, or known training challenge is not a
+  newly discovered exploit or zero-day.
+
+The shared live application at `demo.owasp-juice.shop` returned HTTP 503 during
+a separate availability check. That failed request is not one of the five
+committed case observations, so it is deliberately not a tutorial or CI
+dependency.
+It remains an optional, separately scoped target when it is available and when
+direct contact is authorised. The reproducible example uses
+`juice-shop.github.io` instead.
+
+## Optional next actions
+
+Run the deterministic DNS review agent if you want informational findings
+backed by the existing DNS observation:
+
+```bash
+resurgam agent run public-surface --case juice-shop-public
+resurgam finding list --case juice-shop-public
+```
+
+This changes the reference finding count. It performs no new network activity
+and does not use a language model. For a separate static inventory record, run:
+
+```bash
+resurgam artifact analyse "$DIGEST" --case juice-shop-public
+```
+
+That optional command adds an analysis entity and observation and should print
+`Ghidra: not selected`. Continue with [Technical OSINT](/docs/technical-osint),
+[Artifact analysis](/docs/artifact-analysis), or the full
+[capability matrix](/docs/capabilities).

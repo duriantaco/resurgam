@@ -1,0 +1,742 @@
+.workbench {
+  overflow: hidden;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 18px;
+  background: var(--ifm-background-surface-color);
+  box-shadow: 0 28px 80px rgb(0 0 0 / 18%);
+}
+
+.scopeBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1.25rem;
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+  background: rgb(32 182 168 / 8%);
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.78rem;
+}
+
+.scopeBanner > div {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--ifm-font-color-base);
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+
+.scopeBanner p {
+  margin: 0;
+  text-align: right;
+}
+
+.liveDot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--ifm-color-primary-light);
+  box-shadow: 0 0 0 4px rgb(32 182 168 / 12%);
+}
+
+.caseHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2rem;
+  padding: clamp(1.5rem, 4vw, 2.5rem);
+}
+
+.caseHeader h2 {
+  max-width: 790px;
+  margin: 0.35rem 0 0.8rem;
+  font-size: clamp(1.75rem, 4vw, 3rem);
+  letter-spacing: -0.045em;
+  line-height: 1.08;
+}
+
+.caseHeader p {
+  max-width: 820px;
+  margin: 0;
+  color: var(--ifm-color-content-secondary);
+  line-height: 1.7;
+}
+
+.caseTarget {
+  align-self: start;
+  min-width: 190px;
+  padding: 1rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 12px;
+  background: var(--ifm-background-color);
+}
+
+.caseTarget span,
+.eyebrow,
+.factGrid article > span {
+  display: block;
+  color: var(--ifm-color-primary-light);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.caseTarget strong {
+  display: block;
+  margin-top: 0.35rem;
+  font-family: var(--ifm-font-family-monospace);
+}
+
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.metric {
+  padding: 1.2rem 1.5rem;
+  border-right: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.metric:last-child {
+  border-right: 0;
+}
+
+.metric strong,
+.metric span {
+  display: block;
+}
+
+.metric strong {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 1.45rem;
+}
+
+.metric span {
+  margin-top: 0.25rem;
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
+
+.tabList {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding: 1rem 1.25rem 0;
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.tabList button {
+  flex: 0 0 auto;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ifm-color-content-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.tabList button:hover,
+.tabList button:focus-visible,
+.tabList .activeTab {
+  border-bottom-color: var(--ifm-color-primary);
+  color: var(--ifm-font-color-base);
+}
+
+.tabPanel {
+  min-height: 620px;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+}
+
+.viewStack {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.sectionHeading h2 {
+  margin: 0.35rem 0 0;
+  font-size: clamp(1.55rem, 3vw, 2.3rem);
+  letter-spacing: -0.04em;
+}
+
+.statusCode {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgb(32 182 168 / 35%);
+  border-radius: 999px;
+  background: rgb(32 182 168 / 10%);
+  color: var(--ifm-color-primary-lightest);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.factGrid,
+.claimGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.factGrid article,
+.claim,
+.releaseFlow article,
+.graphInspector,
+.evidenceList article,
+.boundaryBox {
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 12px;
+  background: var(--ifm-background-color);
+}
+
+.factGrid article {
+  min-width: 0;
+  padding: 1.15rem;
+}
+
+.factGrid strong {
+  display: block;
+  margin-top: 0.55rem;
+  font-size: 1.05rem;
+}
+
+.factGrid p {
+  margin: 0.45rem 0 0;
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.splitPanel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 12px;
+}
+
+.splitPanel h3 {
+  margin-top: 0;
+  font-size: 1rem;
+}
+
+.signalList {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0;
+}
+
+.signalList div {
+  min-width: 0;
+}
+
+.signalList dt,
+.signalList dd {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+}
+
+.signalList dt {
+  color: var(--ifm-color-primary-light);
+}
+
+.signalList dd {
+  overflow-wrap: anywhere;
+  margin: 0.15rem 0 0;
+  color: var(--ifm-color-content-secondary);
+  line-height: 1.5;
+}
+
+.technologyList {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.technologyList article {
+  padding: 0.75rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 9px;
+  background: var(--ifm-background-color);
+}
+
+.technologyList article > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.technologyList span {
+  color: var(--ifm-color-primary-light);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.67rem;
+  text-transform: uppercase;
+}
+
+.technologyList p {
+  overflow-wrap: anywhere;
+  margin: 0.35rem 0 0;
+  color: var(--ifm-color-content-secondary);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+
+.badge {
+  padding: 0.28rem 0.5rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 999px;
+  background: var(--ifm-background-surface-color);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.67rem;
+}
+
+.caveat {
+  margin: 0.85rem 0 0;
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.claim {
+  min-width: 0;
+  padding: 1.15rem;
+}
+
+.claimHeading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.claimHeading h3 {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.claim p {
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+
+.observed {
+  border-color: rgb(32 182 168 / 45%);
+  color: var(--ifm-color-primary-lightest);
+}
+
+.inferred {
+  border-color: rgb(240 173 78 / 45%);
+  color: #e9ad58;
+}
+
+.unresolved {
+  border-color: rgb(166 176 191 / 40%);
+  color: var(--ifm-color-content-secondary);
+}
+
+.evidenceLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.evidenceLinks button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ifm-color-primary-light);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.releaseFlow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 170px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 1rem;
+}
+
+.releaseFlow article {
+  min-width: 0;
+  padding: 1.25rem;
+}
+
+.releaseFlow h3 {
+  margin: 0.45rem 0 1rem;
+}
+
+.releaseFlow dl,
+.evidenceList dl {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+
+.releaseFlow dl div,
+.evidenceList dl div {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.45fr) minmax(0, 1fr);
+  gap: 0.8rem;
+}
+
+.releaseFlow dt,
+.evidenceList dt {
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.74rem;
+}
+
+.releaseFlow dd,
+.evidenceList dd {
+  min-width: 0;
+  margin: 0;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.75rem;
+  text-align: right;
+}
+
+.unprovenLink {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem 0.5rem;
+  color: var(--ifm-color-content-secondary);
+  text-align: center;
+}
+
+.unprovenLink span {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  margin-bottom: 0.6rem;
+  border: 1px dashed var(--ifm-color-emphasis-300);
+  border-radius: 999px;
+  font-family: var(--ifm-font-family-monospace);
+}
+
+.unprovenLink strong {
+  font-size: 0.78rem;
+}
+
+.unprovenLink p {
+  margin: 0.35rem 0 0;
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.decompositionPanel {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 12px;
+}
+
+.decompositionPanel > div {
+  padding: 1.1rem;
+  border-right: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.decompositionPanel > div:last-child {
+  border-right: 0;
+}
+
+.decompositionPanel span {
+  display: block;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.decompositionPanel p {
+  margin: 0.25rem 0 0;
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.75rem;
+}
+
+.graphLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(240px, 0.7fr);
+  gap: 1rem;
+}
+
+.graphCanvas {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.graph {
+  width: 100%;
+  min-height: 390px;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 12px;
+  background:
+    linear-gradient(var(--resurgam-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--resurgam-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.graphEdge {
+  stroke: var(--ifm-color-emphasis-300);
+  stroke-width: 1.5;
+}
+
+.graphArrow {
+  fill: var(--ifm-color-emphasis-300);
+}
+
+.graphEdgeLabel {
+  fill: var(--ifm-color-content-secondary);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 9px;
+}
+
+.graphNode,
+.graphNodeSelected {
+  cursor: pointer;
+  outline: none;
+}
+
+.graphNode rect {
+  fill: var(--ifm-background-surface-color);
+  stroke: var(--ifm-color-emphasis-300);
+}
+
+.graphNodeSelected rect,
+.graphNode:hover rect {
+  fill: rgb(32 182 168 / 12%);
+  stroke: var(--ifm-color-primary-light);
+  stroke-width: 2;
+}
+
+.graphNodeControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.graphNodeControls button {
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: 8px;
+  background: var(--ifm-background-color);
+  color: var(--ifm-font-color-base);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.graphNodeControls button span {
+  color: var(--ifm-color-content-secondary);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.67rem;
+}
+
+.graphNodeControls button[aria-pressed="true"],
+.graphNodeControls button:hover,
+.graphNodeControls button:focus-visible {
+  border-color: var(--ifm-color-primary-light);
+  background: rgb(32 182 168 / 12%);
+}
+
+.nodeLabel {
+  fill: var(--ifm-font-color-base);
+  font-family: var(--ifm-font-family-base);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nodeKind {
+  fill: var(--ifm-color-content-secondary);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 8px;
+}
+
+.graphInspector {
+  padding: 1.25rem;
+}
+
+.graphInspector h3 {
+  margin: 0.4rem 0 0.7rem;
+}
+
+.graphInspector p,
+.graphInspector li {
+  color: var(--ifm-color-content-secondary);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.graphInspector h4 {
+  margin: 1.2rem 0 0.5rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+}
+
+.graphInspector ul {
+  margin: 0;
+  padding-left: 1rem;
+}
+
+.evidenceList {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.evidenceList article {
+  padding: 1.15rem;
+}
+
+.evidenceList article > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.evidenceList h3 {
+  margin: 0.8rem 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.selectedEvidence {
+  border-color: var(--ifm-color-primary) !important;
+  box-shadow: 0 0 0 2px rgb(32 182 168 / 12%);
+}
+
+.commandList {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.commandList > div {
+  display: grid;
+  grid-template-columns: 2.4rem minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  border-radius: 9px;
+  background: var(--ifm-background-color);
+}
+
+.commandList span {
+  color: var(--ifm-color-primary-light);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+}
+
+.commandList code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  background: transparent;
+  font-size: 0.74rem;
+}
+
+.boundaryBox {
+  padding: 1.25rem;
+  border-left: 3px solid #e9ad58;
+}
+
+.boundaryBox h3 {
+  margin-top: 0;
+}
+
+.boundaryBox ul {
+  margin-bottom: 0;
+  color: var(--ifm-color-content-secondary);
+}
+
+.monoBreak {
+  overflow-wrap: anywhere;
+  font-family: var(--ifm-font-family-monospace);
+}
+
+@media (max-width: 900px) {
+  .releaseFlow {
+    grid-template-columns: 1fr;
+  }
+
+  .unprovenLink {
+    min-height: 120px;
+  }
+
+  .graphLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .scopeBanner,
+  .sectionHeading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scopeBanner p {
+    text-align: left;
+  }
+
+  .caseHeader,
+  .factGrid,
+  .claimGrid,
+  .splitPanel {
+    grid-template-columns: 1fr;
+  }
+
+  .caseTarget {
+    width: 100%;
+  }
+
+  .metrics,
+  .decompositionPanel {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric:nth-child(2),
+  .decompositionPanel > div:nth-child(2) {
+    border-right: 0;
+  }
+
+  .metric:nth-child(-n + 2),
+  .decompositionPanel > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--ifm-color-emphasis-200);
+  }
+
+  .compactList {
+    grid-template-columns: 1fr;
+  }
+
+  .releaseFlow dl div,
+  .evidenceList dl div {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
+
+  .releaseFlow dd,
+  .evidenceList dd {
+    text-align: left;
+  }
+
+  .graph {
+    min-height: 300px;
+  }
+}
