@@ -399,7 +399,12 @@ class IntelligenceOperationsTests(unittest.TestCase):
             self.assertEqual(first["raw_sha256"], batch.observation.raw_sha256)
             self.assertEqual(
                 first["counts"],
-                {"entities": 2, "relationships": 1, "findings": 1},
+                {
+                    "entities": 2,
+                    "relationships": 1,
+                    "findings": 1,
+                    "coverage": 0,
+                },
             )
             self.assertEqual(first["warnings"], ["fixture warning"])
             self.assertEqual(first["continuation"], "fixture-next")
@@ -574,6 +579,19 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 "resurgam.ecosystem-manifest",
             )
             self.assertFalse(first["ecosystem"]["applicable"])
+            self.assertEqual(
+                {record["capability"] for record in first["coverage"]},
+                {
+                    "analysis.resurgam.ecosystem-manifest",
+                    "analysis.resurgam.static",
+                },
+            )
+            self.assertTrue(
+                all(
+                    record["evidence_ids"] == [first["observation_id"]]
+                    for record in first["coverage"]
+                )
+            )
 
             graph = case.export_graph()
             analysis_id = first["analysis"]["id"]
@@ -606,6 +624,7 @@ class IntelligenceOperationsTests(unittest.TestCase):
             self.assertEqual(counts["entities"], 2)
             self.assertEqual(counts["relationships"], 1)
             self.assertEqual(counts["observations"], 2)
+            self.assertEqual(counts["coverage"], 2)
 
     def test_npm_archive_analysis_materialises_typed_ecosystem_graph(self) -> None:
         source = self.workspace / "package.zip"

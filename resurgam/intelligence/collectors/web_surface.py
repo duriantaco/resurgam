@@ -23,7 +23,13 @@ from resurgam.intelligence.collectors.http import (
     HTTPResponse,
 )
 from resurgam.intelligence.identifiers import normalize_domain
-from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Observation,
+    Relationship,
+    Subject,
+)
 from resurgam.intelligence.technology_identity import canonical_technology_entity
 from resurgam.intelligence.web_exposure import (
     WebExposureLimits,
@@ -165,6 +171,7 @@ class WebSurfaceCollector:
         if seed.kind != "domain":
             raise ValueError("web-surface collector requires a domain seed")
         domain = _concrete_domain(seed.key)
+        started_at = _render_timestamp(self._clock())
         addresses = _resolve_public_addresses(domain, self._resolver)
         certificate = self._tls_inspector(
             domain,
@@ -384,12 +391,13 @@ class WebSurfaceCollector:
             for signal, technology in zip(signals, technology_entities, strict=True)
         )
 
+        finished_at = _render_timestamp(self._clock())
         observation = Observation(
             collector=self.metadata.name,
             version=self.metadata.version,
             mode=self.metadata.mode,
             source_uri=endpoint,
-            retrieved_at=_render_timestamp(self._clock()),
+            retrieved_at=finished_at,
             raw_sha256=hashlib.sha256(raw_payload).hexdigest(),
             properties={
                 "http_status": response.status,
@@ -410,6 +418,31 @@ class WebSurfaceCollector:
             entities=tuple(sorted(entities, key=lambda item: item.id)),
             relationships=tuple(
                 sorted(relationships, key=lambda item: item.id)
+            ),
+            coverage=(
+                Coverage(
+                    subject_id=Subject(domain_entity.kind, domain_entity.key).id,
+                    capability="web.https-root",
+                    status="complete",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    evidence_ids=(observation.id,),
+                    scope={
+                        "url": endpoint,
+                        "method": "GET",
+                        "maximum_response_bytes": self._max_response_bytes,
+                        "crawl_depth": 0,
+                    },
+                    gaps=(
+                        "Referenced resources and origins were inventoried but not fetched.",
+                        "Redirect history, browser-rendered DOM, routes, and source maps were not collected.",
+                        "No ports, origin infrastructure, private backend, or authenticated surface was inspected.",
+                    ),
+                    details=(
+                        "One public HTTPS root response and a separate verified "
+                        "TLS leaf probe completed within the declared bounds."
+                    ),
+                ),
             ),
             raw_payload=raw_payload,
             raw_media_type="application/json",

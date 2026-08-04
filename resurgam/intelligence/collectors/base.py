@@ -6,10 +6,17 @@ import hashlib
 from dataclasses import dataclass
 from typing import Protocol
 
-from resurgam.intelligence.model import Entity, Finding, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Finding,
+    Observation,
+    Relationship,
+    Subject,
+)
 
 
-COLLECTION_SCHEMA_VERSION = "resurgam.collection.v1"
+COLLECTION_SCHEMA_VERSION = "resurgam.collection.v2"
 _MODES = {"passive", "authenticated", "active", "supplied", "derived"}
 
 
@@ -43,6 +50,7 @@ class CollectionBatch:
     entities: tuple[Entity, ...] = ()
     relationships: tuple[Relationship, ...] = ()
     findings: tuple[Finding, ...] = ()
+    coverage: tuple[Coverage, ...] = ()
     raw_payload: bytes = b""
     raw_media_type: str = "application/octet-stream"
     warnings: tuple[str, ...] = ()
@@ -52,6 +60,7 @@ class CollectionBatch:
         object.__setattr__(self, "entities", tuple(self.entities))
         object.__setattr__(self, "relationships", tuple(self.relationships))
         object.__setattr__(self, "findings", tuple(self.findings))
+        object.__setattr__(self, "coverage", tuple(self.coverage))
         object.__setattr__(self, "warnings", tuple(self.warnings))
         if not isinstance(self.raw_payload, bytes):
             raise TypeError("collector raw_payload must be bytes")
@@ -77,6 +86,10 @@ class CollectionBatch:
             *(entity.id for entity in self.entities),
         }
         observation_ids = existing_observation_ids | {self.observation.id}
+        subject_ids = {
+            Subject(entity.kind, entity.key).id
+            for entity in (self.seed, *self.entities)
+        }
         for relationship in self.relationships:
             if relationship.source_id not in entity_ids:
                 raise ValueError(
@@ -101,6 +114,22 @@ class CollectionBatch:
                     "collector finding has unknown evidence: "
                     + ", ".join(sorted(unknown_evidence))
                 )
+        coverage_ids: set[str] = set()
+        for record in self.coverage:
+            if record.id in coverage_ids:
+                raise ValueError("collector coverage cannot contain duplicate records")
+            coverage_ids.add(record.id)
+            if record.subject_id not in subject_ids:
+                raise ValueError(
+                    "collector coverage has an unknown subject: "
+                    f"{record.subject_id}"
+                )
+            unknown_evidence = set(record.evidence_ids) - observation_ids
+            if unknown_evidence:
+                raise ValueError(
+                    "collector coverage has unknown evidence: "
+                    + ", ".join(sorted(unknown_evidence))
+                )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -121,6 +150,7 @@ class CollectionBatch:
                 relationship.to_dict() for relationship in self.relationships
             ],
             "findings": [finding.to_dict() for finding in self.findings],
+            "coverage": [record.to_dict() for record in self.coverage],
             "raw_media_type": self.raw_media_type,
             "warnings": list(self.warnings),
             "continuation": self.continuation,

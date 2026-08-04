@@ -70,7 +70,13 @@ from resurgam.intelligence.ecosystem_manifests import (
     classify_direct_source_name,
 )
 from resurgam.intelligence.identifiers import normalize_identifier
-from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Observation,
+    Relationship,
+    Subject,
+)
 from resurgam.intelligence.mobile_metadata import (
     MOBILE_METADATA_ANALYZER_NAME,
     MobileMetadataLimits,
@@ -220,6 +226,8 @@ def commit_collection_batches(
                         relationship.id,
                         batch.observation.id,
                     )
+                for coverage in batch.coverage:
+                    case.add_coverage(coverage)
                 for finding in batch.findings:
                     case.add_finding(finding)
     except BaseException:
@@ -244,7 +252,11 @@ def commit_collection_batches(
                 "entities": len(_unique_entities((batch.seed, *batch.entities))),
                 "relationships": len(batch.relationships),
                 "findings": len(batch.findings),
+                "coverage": len(batch.coverage),
             },
+            "coverage_records": [
+                coverage.to_dict() for coverage in batch.coverage
+            ],
             "warnings": list(batch.warnings),
             "continuation": batch.continuation,
         }
@@ -817,6 +829,71 @@ def _specialized_source_format_hint(
     }
 
 
+def _analysis_coverage_records(
+    *,
+    subject: Subject,
+    analyzer_results: Iterable[dict[str, Any]],
+    observation: Observation,
+    started_at: str,
+    finished_at: str,
+) -> tuple[Coverage, ...]:
+    """Translate typed analyser receipts into explicit, bounded coverage."""
+
+    records: list[Coverage] = []
+    for result in analyzer_results:
+        analyzer_name = str(result["analyzer_name"])
+        requested = tuple(str(item) for item in result["requested_capabilities"])
+        completed = tuple(str(item) for item in result["completed_capabilities"])
+        raw_status = str(result["status"])
+        status = (
+            raw_status
+            if raw_status in {"complete", "partial", "failed", "unavailable"}
+            else "failed"
+        )
+        gaps = {
+            f"Capability {capability} did not complete."
+            for capability in requested
+            if capability not in completed
+        }
+        reason = result.get("reason")
+        if isinstance(reason, str) and reason:
+            gaps.add(reason)
+        warnings = result.get("warnings")
+        if isinstance(warnings, list):
+            gaps.update(
+                warning
+                for warning in warnings
+                if isinstance(warning, str) and warning
+            )
+        if status in {"partial", "failed", "unavailable"} and not gaps:
+            gaps.add("The analyser did not complete its declared capability scope.")
+        records.append(
+            Coverage(
+                subject_id=subject.id,
+                capability=f"analysis.{analyzer_name}",
+                status=status,  # type: ignore[arg-type]
+                started_at=started_at,
+                finished_at=finished_at,
+                evidence_ids=(observation.id,),
+                scope={
+                    "artifact_sha256": result["artifact_sha256"],
+                    "artifact_format": result["artifact_format"],
+                    "analyzer_version": result["analyzer_version"],
+                    "requested_capabilities": requested,
+                    "completed_capabilities": completed,
+                    "configuration_sha256": result["configuration_sha256"],
+                    "limits_sha256": result["limits_sha256"],
+                },
+                gaps=tuple(gaps),
+                details=(
+                    f"{analyzer_name} reported {status} for its declared "
+                    "artifact-analysis scope."
+                ),
+            )
+        )
+    return tuple(sorted(records, key=lambda item: item.id))
+
+
 def analyse_case_artifact(
     case: CaseStore,
     reference: str,
@@ -834,6 +911,8 @@ def analyse_case_artifact(
 ) -> dict[str, Any]:
     """Run typed analysis and publish receipt-bound output and graph facts."""
 
+    selected_clock = clock or _utc_now
+    analysis_started_at = _render_timestamp(selected_clock())
     artifact_record = get_case_artifact(case, reference)
     digest = str(artifact_record["properties"]["sha256"])
     if not _SHA256.fullmatch(digest):
@@ -2015,12 +2094,13 @@ def analyse_case_artifact(
         }
         analysis_payload = (canonical_json(run_receipt) + "\n").encode("utf-8")
         payload_digest = hashlib.sha256(analysis_payload).hexdigest()
+        analysis_finished_at = _render_timestamp(selected_clock())
         observation = Observation(
             collector="analysis.artifact",
             version="5",
             mode="derived",
             source_uri=f"sha256:{digest}",
-            retrieved_at=_render_timestamp((clock or _utc_now)()),
+            retrieved_at=analysis_finished_at,
             raw_sha256=payload_digest,
             properties={
                 "artifact_sha256": digest,
@@ -2036,6 +2116,16 @@ def analyse_case_artifact(
                 "mobile_graph_selected": mobile_graph is not None,
                 "tool_run_receipts": [item["receipt_sha256"] for item in tool_runs],
             },
+        )
+        coverage_records = _analysis_coverage_records(
+            subject=Subject(
+                str(artifact_record["kind"]),
+                str(artifact_record["key"]),
+            ),
+            analyzer_results=analyzer_results,
+            observation=observation,
+            started_at=analysis_started_at,
+            finished_at=analysis_finished_at,
         )
 
         raw_result: tuple[Path, bool] | None = None
@@ -2107,6 +2197,8 @@ def analyse_case_artifact(
                             specialized_relationship.id,
                             observation.id,
                         )
+                    for coverage in coverage_records:
+                        case.add_coverage(coverage)
             except BaseException:
                 if raw_result is not None and raw_result[1]:
                     try:
@@ -2133,6 +2225,7 @@ def analyse_case_artifact(
             "container": container_record,
             "mobile": mobile_record,
             "tool_runs": tool_runs,
+            "coverage": [record.to_dict() for record in coverage_records],
             "normalization": normalization,
             "ecosystem_normalization": ecosystem_normalization,
             "container_normalization": container_normalization,

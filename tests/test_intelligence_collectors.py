@@ -29,7 +29,13 @@ from resurgam.intelligence.collectors.web_surface import (
     TLSCertificateSnapshot,
     WebSurfaceCollector,
 )
-from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Observation,
+    Relationship,
+    Subject,
+)
 from resurgam.intelligence.package_identity import canonical_package_entity
 from resurgam.intelligence.technology_identity import canonical_technology_entity
 
@@ -140,6 +146,27 @@ class CollectionBatchTests(unittest.TestCase):
                 seed=self.seed,
                 observation=self.observation,
                 relationships=(relationship,),
+                raw_payload=self.payload,
+            )
+
+    def test_batch_rejects_coverage_for_an_unreported_subject(self) -> None:
+        coverage = Coverage(
+            subject_id=Subject("domain", "other.example").id,
+            capability="test.capability",
+            status="complete",
+            started_at="2026-07-31T12:29:00Z",
+            finished_at="2026-07-31T12:30:00Z",
+            evidence_ids=(self.observation.id,),
+            scope={"request": "one"},
+            gaps=(),
+            details="The bounded test request completed.",
+        )
+        with self.assertRaisesRegex(ValueError, "unknown subject"):
+            CollectionBatch(
+                collector=self.metadata,
+                seed=self.seed,
+                observation=self.observation,
+                coverage=(coverage,),
                 raw_payload=self.payload,
             )
 
@@ -429,6 +456,10 @@ class WebSurfaceCollectorTests(unittest.TestCase):
             )
         )
         self.assertEqual(first.findings, ())
+        self.assertEqual(len(first.coverage), 1)
+        self.assertEqual(first.coverage[0].capability, "web.https-root")
+        self.assertEqual(first.coverage[0].status, "complete")
+        self.assertIn("not fetched", " ".join(first.coverage[0].gaps))
 
         evidence = json.loads(first.raw_payload)
         self.assertEqual(
@@ -726,6 +757,10 @@ class DNSCollectorTests(unittest.TestCase):
             hashlib.sha256(first.raw_payload).hexdigest(),
         )
         self.assertEqual(dict(first.observation.properties)["answer_count"], 2)
+        self.assertEqual(len(first.coverage), 1)
+        self.assertEqual(first.coverage[0].capability, "dns.resolve-addresses")
+        self.assertEqual(first.coverage[0].status, "complete")
+        self.assertEqual(first.coverage[0].evidence_ids, (first.observation.id,))
         self.assertEqual(resolver_calls[0][0], ("example.com", None))
         self.assertEqual(
             resolver_calls[0][1],
@@ -812,6 +847,12 @@ class OSVVulnerabilityCollectorTests(unittest.TestCase):
         self.assertEqual(batch.observation.raw_sha256, hashlib.sha256(body).hexdigest())
         self.assertEqual(batch.raw_payload, body)
         self.assertEqual(batch.raw_media_type, "application/json")
+        self.assertEqual(len(batch.coverage), 1)
+        self.assertEqual(
+            batch.coverage[0].capability,
+            "vulnerability.osv-record",
+        )
+        self.assertIn("exploitability", " ".join(batch.coverage[0].gaps))
         batch.validate()
 
     def test_cvss_v3_vector_is_mapped_to_finding_severity(self) -> None:
@@ -946,6 +987,9 @@ class GitHubReleaseCollectorTests(unittest.TestCase):
         )
         self.assertEqual(batch.continuation, next_link)
         self.assertEqual(len(batch.warnings), 1)
+        self.assertEqual(len(batch.coverage), 1)
+        self.assertEqual(batch.coverage[0].status, "partial")
+        self.assertIn("Additional GitHub", batch.coverage[0].gaps[0])
         self.assertNotIn(token, json.dumps(batch.to_dict(), sort_keys=True))
         self.assertEqual(batch.observation.raw_sha256, hashlib.sha256(body).hexdigest())
         batch.validate()

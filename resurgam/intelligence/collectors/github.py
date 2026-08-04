@@ -12,7 +12,13 @@ from resurgam.intelligence.collectors.base import (
 )
 from resurgam.intelligence.collectors.http import BoundedHTTPClient
 from resurgam.intelligence.identifiers import normalize_identifier
-from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Observation,
+    Relationship,
+    Subject,
+)
 
 
 class GitHubReleaseCollector:
@@ -55,6 +61,7 @@ class GitHubReleaseCollector:
         if seed.kind not in self.metadata.seed_kinds:
             raise ValueError("GitHub release collector requires a repository seed")
         repository_key = normalize_identifier("repository", seed.key)
+        started_at = _render_timestamp(self._clock())
         owner, repository_name = repository_key.split("/", 1)
         endpoint = (
             "https://api.github.com/repos/"
@@ -153,12 +160,13 @@ class GitHubReleaseCollector:
                 )
                 relationships[asset_relation.id] = asset_relation
 
+        finished_at = _render_timestamp(self._clock())
         observation = Observation(
             collector=self.metadata.name,
             version=self.metadata.version,
             mode=self.metadata.mode,
             source_uri=response.url,
-            retrieved_at=_render_timestamp(self._clock()),
+            retrieved_at=finished_at,
             raw_sha256=response.sha256,
             properties={
                 "repository": repository_key,
@@ -177,6 +185,14 @@ class GitHubReleaseCollector:
                 "GitHub returned more than 100 releases; this initial collector "
                 "records the first page and retains continuation metadata",
             )
+        coverage_gaps = (
+            *(
+                ("Additional GitHub release pages were not collected.",)
+                if continuation is not None
+                else ()
+            ),
+            "Release assets were listed but not downloaded, hashed, or signature-verified.",
+        )
         return CollectionBatch(
             collector=self.metadata,
             seed=repository,
@@ -184,6 +200,26 @@ class GitHubReleaseCollector:
             entities=tuple(sorted(entities.values(), key=lambda item: item.id)),
             relationships=tuple(
                 sorted(relationships.values(), key=lambda item: item.id)
+            ),
+            coverage=(
+                Coverage(
+                    subject_id=Subject(repository.kind, repository.key).id,
+                    capability="release.github-metadata",
+                    status=("partial" if continuation is not None else "complete"),
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    evidence_ids=(observation.id,),
+                    scope={
+                        "provider": "github",
+                        "repository": repository_key,
+                        "page_size": 100,
+                    },
+                    gaps=coverage_gaps,
+                    details=(
+                        "GitHub release and release-asset metadata was collected "
+                        "for the returned API page."
+                    ),
+                ),
             ),
             raw_payload=response.body,
             raw_media_type=response.headers.get(
