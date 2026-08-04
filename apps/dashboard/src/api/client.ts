@@ -20,6 +20,7 @@ import type {
   OffsetPageQuery,
   PageEnvelope,
   PageQuery,
+  SubjectDossierResponse,
   ToolReceiptRecord,
 } from "./types";
 
@@ -40,6 +41,7 @@ export class ApiError extends Error {
 export interface ApiClient {
   getCase(signal?: AbortSignal): Promise<CaseResponse>;
   getGraph(query?: GraphQuery, signal?: AbortSignal): Promise<GraphResponse>;
+  getSubjectDossier(entityId: string, signal?: AbortSignal): Promise<SubjectDossierResponse>;
   getArtifacts(query?: PageQuery, signal?: AbortSignal): Promise<PageEnvelope<ArtifactRecord>>;
   getAnalyses(query?: PageQuery, signal?: AbortSignal): Promise<PageEnvelope<AnalysisRecord>>;
   getFindings(query?: FindingQuery, signal?: AbortSignal): Promise<PageEnvelope<FindingRecord>>;
@@ -145,6 +147,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   return {
     getCase: (signal) => request<CaseResponse>(casePath, {}, signal),
     getGraph: (query = {}, signal) => request<GraphResponse>(`${casePath}/graph`, query, signal),
+    getSubjectDossier: (entityId, signal) =>
+      request<SubjectDossierResponse>(
+        `${casePath}/entities/${encodeURIComponent(entityId)}/dossier`,
+        {},
+        signal,
+      ),
     getArtifacts: (query = {}, signal) =>
       request<PageEnvelope<ArtifactRecord>>(`${casePath}/artifacts`, query, signal),
     getAnalyses: (query = {}, signal) =>

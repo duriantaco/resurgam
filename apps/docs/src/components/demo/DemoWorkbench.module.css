@@ -1105,7 +1105,7 @@
 
 .graphLayout {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(240px, 0.7fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
   gap: 1rem;
 }
 
@@ -1199,33 +1199,255 @@
   background: var(--demo-accent-soft);
 }
 
-.graphInspector {
-  padding: 1.2rem;
+.subjectDossier {
+  align-self: start;
   border: 1px solid var(--demo-line);
   background: var(--demo-panel);
 }
 
-.graphInspector h3 {
-  margin: 0.4rem 0 0.7rem;
+.subjectDossierHeader {
+  padding: 1.15rem;
+  border-bottom: 1px solid var(--demo-line);
+  background: linear-gradient(135deg, var(--demo-accent-soft), transparent 72%);
 }
 
-.graphInspector p,
-.graphInspector li {
+.subjectDossierHeader h3 {
+  margin: 0.35rem 0 0.55rem;
+  font-size: 1.15rem;
+}
+
+.subjectDossierHeader p {
+  margin: 0;
   color: var(--demo-muted);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   line-height: 1.55;
 }
 
-.graphInspector h4 {
-  margin: 1.2rem 0 0.5rem;
-  font-size: 0.7rem;
-  letter-spacing: 0.05em;
+.subjectIdentity,
+.subjectSection {
+  padding: 1rem 1.15rem;
+  border-bottom: 1px solid var(--demo-line);
+}
+
+.subjectSectionHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.subjectSectionHeading h4 {
+  margin: 0;
+  font-size: 0.71rem;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
-.graphInspector ul {
+.subjectSectionHeading > span {
+  color: var(--demo-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.59rem;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.subjectIdentity > dl,
+.subjectScopeList dl {
+  display: grid;
+  gap: 0.45rem;
   margin: 0;
-  padding-left: 1rem;
+}
+
+.subjectIdentity > dl > div,
+.subjectScopeList dl > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.subjectIdentity dt,
+.subjectScopeList dt {
+  color: var(--demo-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.6rem;
+  text-transform: uppercase;
+}
+
+.subjectIdentity dd,
+.subjectScopeList dd {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.69rem;
+  line-height: 1.5;
+}
+
+.subjectIdentity code,
+.subjectScopeList code,
+.subjectFactList code,
+.subjectTimeline code {
+  overflow-wrap: anywhere;
+  font-size: 0.64rem;
+}
+
+.subjectFactList,
+.subjectGapList,
+.subjectTimeline {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subjectFactList > li {
+  padding-left: 0.7rem;
+  border-left: 2px solid var(--demo-accent);
+}
+
+.subjectFactHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.3rem;
+}
+
+.subjectFactHeading strong {
+  font-size: 0.73rem;
+}
+
+.subjectFactHeading time {
+  color: var(--demo-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.56rem;
+  text-align: right;
+}
+
+.subjectReceiptButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.4rem;
+}
+
+.subjectReceiptButtons button,
+.subjectTimeline button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--demo-accent);
+  cursor: pointer;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.58rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.subjectReceiptButtons button:hover,
+.subjectReceiptButtons button:focus-visible,
+.subjectTimeline button:hover,
+.subjectTimeline button:focus-visible {
+  text-decoration: underline;
+}
+
+.subjectScopeList {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.subjectScopeList article {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.7rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  background: var(--ifm-background-surface-color);
+}
+
+.subjectScopeList article > strong {
+  color: var(--demo-accent);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+}
+
+.subjectTimeline > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.3rem 0.7rem;
+  padding: 0.7rem;
+  border: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.subjectTimeline > li > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.subjectTimeline strong {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.65rem;
+}
+
+.subjectTimeline span,
+.subjectTimeline time {
+  color: var(--demo-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.58rem;
+}
+
+.subjectTimeline code {
+  grid-column: 1 / -1;
+}
+
+.subjectTimeline button {
+  justify-self: end;
+}
+
+.subjectGapList > li {
+  padding: 0.7rem;
+  border-left: 3px solid var(--demo-amber);
+  background: var(--demo-amber-soft);
+}
+
+.subjectGapList span {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--demo-amber);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.57rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.subjectGapList strong {
+  font-size: 0.72rem;
+}
+
+.subjectGapList p,
+.subjectEmpty,
+.subjectUnknown p {
+  margin: 0.35rem 0 0;
+  color: var(--demo-muted);
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+
+.subjectEmpty {
+  margin: 0;
+}
+
+.subjectUnknown {
+  padding: 1rem 1.15rem;
+  border-left: 4px solid var(--demo-amber);
+  background: var(--demo-amber-soft);
+}
+
+.subjectUnknown strong {
+  color: var(--demo-amber);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.67rem;
+  text-transform: uppercase;
 }
 
 .graphInventory {
@@ -1615,6 +1837,16 @@
 }
 
 @media (max-width: 470px) {
+  .subjectIdentity > dl > div,
+  .subjectScopeList dl > div,
+  .subjectTimeline > li {
+    grid-template-columns: 1fr;
+  }
+
+  .subjectTimeline button {
+    justify-self: start;
+  }
+
   .metrics,
   .decompositionPanel {
     grid-template-columns: 1fr;

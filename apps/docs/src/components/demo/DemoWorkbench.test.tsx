@@ -38,11 +38,27 @@ describe("DemoWorkbench", () => {
         name: "Three inputs. Three bounded tool routes.",
       }),
     ).toBeInTheDocument();
+    const inputSection = screen
+      .getByRole("heading", {
+        name: "Three inputs. Three bounded tool routes.",
+      })
+      .closest("section");
+    expect(inputSection).not.toBeNull();
     expect(
-      screen.getByText("Direct target HTTPS request and TLS probe: yes"),
+      within(inputSection as HTMLElement).getByText(
+        "Direct target HTTPS request and TLS probe: yes",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Third-party API request: yes")).toBeInTheDocument();
-    expect(screen.getByText("Analysis network access: none")).toBeInTheDocument();
+    expect(
+      within(inputSection as HTMLElement).getByText(
+        "Third-party API request: yes",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(inputSection as HTMLElement).getByText(
+        "Analysis network access: none",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("4", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByText("18", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByText("1,274", { selector: "strong" })).toBeInTheDocument();
@@ -148,6 +164,45 @@ describe("DemoWorkbench", () => {
       screen.getByText(/no graph edge binds them to one exact commit/i),
     ).toBeInTheDocument();
     expect(within(graphPanel).getByText("artifact.supplied")).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByRole("heading", {
+        name: "Stable subject identity",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByText(
+        "sha256:4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByRole("heading", {
+        name: "Latest observed facts",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByRole("heading", {
+        name: "Declared collection scope",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByText(
+        "Content-addressed storage + offline decomposition",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByRole("heading", { name: "Evidence timeline" }),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByRole("heading", { name: "Explicit gaps" }),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByText("Tag archive ↔ exact Git commit"),
+    ).toBeInTheDocument();
+    expect(
+      within(graphPanel).getByText(
+        /unknown or untested is not evidence that something is absent/i,
+      ),
+    ).toBeInTheDocument();
 
     const repositoryNode = screen.getByRole("button", {
       name: "juice-shop/juice-shop, repository",
@@ -158,6 +213,36 @@ describe("DemoWorkbench", () => {
     expect(
       screen.getByText(/no edge links it to the public domain/i),
     ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Source archive, artifact" }),
+    );
+    const timeline = within(graphPanel)
+      .getByRole("heading", { name: "Evidence timeline" })
+      .closest("section");
+    expect(timeline).not.toBeNull();
+    const artifactTimelineEntry = within(timeline as HTMLElement)
+      .getByText("artifact.supplied")
+      .closest("li");
+    expect(artifactTimelineEntry).not.toBeNull();
+    fireEvent.click(
+      within(artifactTimelineEntry as HTMLElement).getByRole("button", {
+        name: "Open artifact.supplied receipt",
+      }),
+    );
+    expect(screen.getByRole("tab", { name: /receipts/i })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const artifactEvidence = juiceShopCase.evidence.find(
+      (record) => record.collector === "artifact.supplied",
+    );
+    expect(artifactEvidence).toBeDefined();
+    const receiptsPanel = screen.getByRole("tabpanel", { name: /receipts/i });
+    const selectedReceipt = within(receiptsPanel)
+      .getByText(artifactEvidence!.collector)
+      .closest("article");
+    expect(selectedReceipt).toHaveFocus();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -244,6 +329,28 @@ describe("DemoWorkbench", () => {
     });
     expect(juiceShopCase.scopedInputs).toHaveLength(3);
     expect(juiceShopCase.assessments).toHaveLength(8);
+    expect(juiceShopCase.graphNodes).toHaveLength(7);
+    expect(
+      juiceShopCase.graphNodes.every(
+        (node) =>
+          node.subjectKey.length > 0 &&
+          node.identityBasis.length > 0 &&
+          node.latestFacts.length > 0 &&
+          node.gapAssessmentIds.length > 0,
+      ),
+    ).toBe(true);
+    for (const node of juiceShopCase.graphNodes) {
+      expect(
+        juiceShopCase.scopedInputs.some((scope) =>
+          scope.evidenceIds.some((id) => node.evidenceIds.includes(id)),
+        ),
+      ).toBe(true);
+      expect(
+        node.gapAssessmentIds.every((id) =>
+          juiceShopCase.assessments.some((assessment) => assessment.id === id),
+        ),
+      ).toBe(true);
+    }
     expect(juiceShopCase.web.technologies).toEqual([]);
     expect(juiceShopCase.web.bodySha256).toBe(
       "4349bc4b78b66cedc80465022f3ebd1fd39e4cbcdb021afa9aeb0a347f958db4",

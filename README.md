@@ -142,8 +142,9 @@ resurgam dashboard --case package-review
 
 The path form snapshots the artifact into the case before analysis. The CLI
 prints the analysis identifier, output tree, manifest/dependency totals,
-packages, declared technology signals, and receipt digests. Add `--json` for
-the versioned machine-readable result. Use `artifact decompose` separately
+packages, declared technology signals, receipt digests, and each selected
+analyser's coverage status and known gaps. Add `--json` for the versioned
+machine-readable result. Use `artifact decompose` separately
 when you also want every safe archive member represented by `contains` edges:
 
 ```bash
@@ -177,6 +178,27 @@ resurgam collect cve CVE-YYYY-NNNN \
 explicitly. It inventories supported references from that returned root HTML,
 but does not fetch them, crawl links, enumerate subdomains, run browser
 JavaScript, or scan the resolved server.
+
+Each successful `collect` invocation is one timestamped capture, not a
+monitoring job. To build a chronology, deliberately run the same bounded
+command again later, while it remains authorised, then export the
+history-bearing layer:
+
+```bash
+resurgam collect domain example.org \
+  --case public-surface \
+  --collector dns \
+  --collector web-surface
+
+resurgam graph export \
+  --case public-surface \
+  --output public-surface.json \
+  --with-knowledge
+```
+
+The second capture adds new timestamped evidence, claims, and coverage. It does
+not start a scheduler, and a value that differs between captures is an observed
+change—not automatically a contradiction or vulnerability.
 
 ## Native analysis and Ghidra
 
@@ -241,10 +263,20 @@ A case stores:
 
 - content-addressed artifacts and immutable analysis trees;
 - attributed collector observations and raw-payload digests;
-- typed entities and relationships;
+- typed entity snapshots and relationships;
+- stable subjects that join snapshots with the same canonical kind and key;
+- timestamped claims whose values, basis, and evidence links remain immutable;
+- bounded coverage records with the capability, declared scope, status, and
+  known gaps for an attempted collection or analysis;
 - evidence links from derived graph facts to observations;
 - analyst findings and deterministic agent output;
 - analyser requests, limits, configurations, receipts, and statuses.
+
+An entity is an immutable snapshot: changing its observed properties can
+produce another entity identifier. A subject is the stable identity anchor
+across those snapshots. Claims record what a particular capture established;
+they are not silently overwritten by a newer value. Coverage records what was
+actually attempted. **No coverage record means “not recorded,” not “absent.”**
 
 The packaged React dashboard is a read-only, loopback-only view of one local
 case:
@@ -254,10 +286,33 @@ resurgam dashboard --case CASE
 ```
 
 It shows overview, graph, artifacts, ecosystem/container/mobile summaries,
-analyses, findings, evidence, and native/Ghidra documents when present. The
-dashboard is not the public GitHub Pages site and should not be exposed through
-a proxy or tunnel. `resurgam graph export` remains the deterministic
-authoritative case representation.
+analyses, findings, evidence, and native/Ghidra documents when present. In the
+Graph view, select a map node or node-list row to open its subject dossier:
+stable identity, latest observed facts, values that changed across captures,
+declared coverage and gaps, and linked evidence chronology. The dashboard does
+not decide whether changed values conflict.
+
+The dashboard is not the public GitHub Pages site and should not be exposed
+through a proxy or tunnel. `resurgam graph export` remains the compatible
+deterministic graph representation; add `--with-knowledge` when the export must
+also contain subjects, claims, claim-evidence links, and coverage.
+
+For example, selecting a collected domain should give you something shaped
+like this—not a generic node dump:
+
+```text
+Stable subject        domain:example.org
+Latest facts          resolves-to → ip:<observed address>
+Coverage              dns.resolve-addresses (complete for A/AAAA lookup)
+Declared scope        system resolver; record types A and AAAA
+Known gaps            CNAME chain and TTL not collected
+Coverage              web.https-root (complete for one GET at crawl depth 0)
+Known gaps            linked resources not fetched; no routes, ports, or backend
+Evidence timeline     one row per timestamped DNS or HTTPS-root observation
+```
+
+“Complete” applies only to the displayed scope. It does not mean the whole
+website or server was examined.
 
 ## Current limits
 

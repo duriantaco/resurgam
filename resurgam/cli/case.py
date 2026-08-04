@@ -94,6 +94,9 @@ def run(args: argparse.Namespace) -> int:
         print(f"Relationships: {counts['relationships']}")
         print(f"Observations:  {counts['observations']}")
         print(f"Findings:      {counts['findings']}")
+        print(f"Subjects:      {counts['subjects']}")
+        print(f"Claims:        {counts['claims']}")
+        print(f"Coverage:      {counts['coverage']}")
     else:
         print(f"Exported case {result['case_slug']} to {result['output']}")
     return 0

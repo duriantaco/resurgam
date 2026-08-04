@@ -36,8 +36,8 @@ it only in memory.
 
 | View | Question it answers |
 | --- | --- |
-| Overview | What is in this case, by count and type? |
-| Graph | Which entities are connected by evidence-backed relationships? |
+| Overview | What is in this case, by count and type, including subjects, claims, and coverage states? |
+| Graph | Which entity snapshots are connected, and what does the evidence history say about the stable subject behind a selected node? |
 | Artifacts | What bytes and analysis results are attached, which npm/Python, container, or mobile metadata was recovered, which gaps remain, and which tools ran? |
 | Findings | Which analyst or collector claims exist, with what state and evidence? |
 | Evidence | Which observations and immutable tool receipts support the graph? |
@@ -56,11 +56,58 @@ assert that a dependency or framework ran, was deployed, or is vulnerable.
 Likewise, container ports/commands and mobile URL schemes/security material are
 shipped metadata or structure, not observed runtime behaviour or validation.
 
+## Open a subject dossier
+
+Open **Graph**, then select a node in the relationship map or its row in the
+node list. The panel beside the list loads a dossier with five bounded views of
+that identity:
+
+1. **Stable subject** — the canonical kind and key shared by every linked
+   entity snapshot.
+2. **Latest observed facts** — timestamped claims with their basis and linked
+   evidence count.
+3. **Observed changes** — predicates for which recorded captures contain more
+   than one value.
+4. **Coverage & known gaps** — the capability attempted, its declared scope,
+   status, evidence, and explicit gaps.
+5. **Evidence timeline** — the collector observations supporting those claims
+   and coverage records.
+
+The selected graph node is an immutable entity snapshot. If later evidence
+changes its properties, Resurgam may create a different snapshot while keeping
+both linked to the same stable subject. It does not overwrite the earlier
+claim. A changed value is an observed change, not automatically a
+contradiction; the dashboard does not resolve conflicts or infer a cause.
+
+Coverage is bounded to the scope shown in each record. `complete` means that
+declared scope completed, not that every possible surface of the subject was
+examined. `partial`, `failed`, `unavailable`, and `not-applicable` preserve
+other outcomes and gaps. If the dossier says **No coverage recorded**, read it
+literally: no applicable coverage record is in the case. It is never evidence
+that a technology, service, vulnerability, route, or other property is absent.
+
+To add another point to the evidence timeline, stop the dashboard and repeat
+the same authorised, bounded collection command later, then relaunch it. This
+is a second one-shot capture; Resurgam does not schedule or continuously
+monitor the target.
+
 ## Projection, not authority
 
 The visual graph selects at most 42 nodes for readability. API responses are
 also bounded and paginated. This does not delete or weaken the case: use
-`resurgam graph export` for the deterministic authoritative representation.
+`resurgam graph export` for the compatible deterministic graph representation.
+To include the history-bearing knowledge layer, use:
+
+```bash
+resurgam graph export \
+  --case CASE \
+  --output case-with-history.json \
+  --with-knowledge
+```
+
+That export retains the compatible graph fields and adds a top-level
+`knowledge` document containing stable subjects, subject-to-snapshot links,
+timestamped claims and their evidence links, and coverage records.
 
 ## Why this stays local
 
@@ -77,4 +124,6 @@ never receives a case database, launch token, artifact, or dashboard API.
 
 The dashboard cannot collect, analyse, start Ghidra, run agents, execute
 targets, edit findings, or mutate a case. Use the CLI for those explicit
-operations and refresh the view afterward.
+operations and refresh the view afterward. It also does not poll a target,
+generate diffs on a schedule, or decide which of two differing observations is
+correct.

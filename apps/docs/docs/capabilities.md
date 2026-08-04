@@ -73,7 +73,8 @@ output may still contain sensitive material; Resurgam is not a secret scanner.
 
 | Platform feature | State | Boundary |
 | --- | --- | --- |
-| Local cases and evidence graph | Implemented | Single-user SQLite; exports are plaintext |
+| Local cases and evidence graph | Implemented | Single-user SQLite; immutable entity snapshots and relationships remain compatible; `graph export --with-knowledge` adds subjects, claims, claim evidence, and coverage; exports are plaintext |
+| Subject dossiers and chronology | Implemented | The dashboard groups recorded snapshots, claims, coverage, and evidence by stable kind/key identity; captures must be run explicitly and differing values are not adjudicated |
 | Content-addressed artifact store | Implemented | A digest identifies bytes, not origin, safety, or permission |
 | Read-only React dashboard | Implemented | Loopback and token-bound; not hosted and cannot mutate a case |
 | DNS/web-surface/OSV/GitHub collectors | Implemented | Fixed-purpose and bounded; no general research browser |
@@ -91,6 +92,31 @@ output may still contain sensitive material; Resurgam is not a secret scanner.
 | General investigation agents | Planned | Current agent has no model, network, or shell |
 | Zero-day classification/disclosure | Not implemented | Novelty and disclosure require separate human research and review |
 | Multi-user hosted platform | Not implemented | No RBAC, tenant isolation, credential vault, or retention service |
+
+## Subject, claim, and coverage model
+
+The case knowledge layer preserves history without pretending it knows more
+than the evidence:
+
+| Record | Meaning | What it does not mean |
+| --- | --- | --- |
+| **Subject** | Stable identity derived from a canonical kind and key, such as one normalised domain or package identity | A claim that two merely similar names refer to the same real-world system |
+| **Entity snapshot** | Immutable graph representation of one recorded state; changed properties may produce a new entity identifier | The permanent identity of the subject |
+| **Claim** | One timestamped predicate/value with a stated basis and links to the evidence that supported it | A timeless truth, a vulnerability verdict, or a replacement for an earlier claim |
+| **Coverage** | One capability attempt with declared scope, status, timestamps, evidence, and known gaps | Proof that anything outside that bounded scope was checked |
+
+The supported coverage statuses are `complete`, `partial`, `failed`,
+`unavailable`, and `not-applicable`. They apply to the record's declared
+scope. A completed HTTPS-root capture, for example, does not cover every path,
+asset, API, port, or backend. When no coverage record exists, the only safe
+conclusion is **no coverage was recorded**—not that the searched-for property
+is absent.
+
+Running a compatible collector again later creates another timestamped
+capture. The dossier can then group values by predicate and label differing
+values as observed changes. This is chronology, not automatic contradiction
+detection, cause analysis, conflict resolution, continuous monitoring, or a
+scheduled diff service.
 
 ## What `artifact analyse` does automatically
 
@@ -140,6 +166,11 @@ metadata into runtime proof.
   hidden architecture claim.
 - **Evidence present** means matching bytes or structure were observed; it does
   not mean cryptographic validity or operational use was established.
+- **Observed change** means two evidence-bound captures recorded different
+  values for the same subject and predicate; it is not automatically a
+  contradiction or proof that either capture is wrong.
+- **No coverage recorded** means no bounded coverage record exists in the case;
+  it is not evidence of absence.
 - A digest identifies exact bytes; it does not prove origin, safety, ownership,
   or authorisation.
 - A published affected-package range does not prove a case artifact is

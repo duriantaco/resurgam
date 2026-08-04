@@ -77,8 +77,13 @@ def run(args: argparse.Namespace) -> int:
                 f"{receipt['collector']}: "
                 f"{counts['entities']} entities, "
                 f"{counts['relationships']} relationships, "
-                f"{counts['findings']} findings"
+                f"{counts['findings']} findings, "
+                f"{counts['coverage']} coverage records"
             )
+            for coverage in receipt["coverage_records"]:
+                print(f"Coverage: {coverage['capability']} ({coverage['status']})")
+                for gap in coverage["gaps"]:
+                    print(f"  Gap: {gap}")
             for warning in receipt["warnings"]:
                 print(f"Warning: {warning}")
     return 0

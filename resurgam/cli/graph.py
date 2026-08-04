@@ -28,22 +28,42 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
         help="Write a deterministic graph JSON document.",
     )
     export.add_argument("--output", type=Path, required=True)
+    export.add_argument(
+        "--with-knowledge",
+        action="store_true",
+        help=(
+            "Include stable subjects, timestamped claims, evidence links, "
+            "and declared coverage alongside the compatible graph export."
+        ),
+    )
     _add_case_arguments(export)
     export.set_defaults(handler=run)
 
 
 def run(args: argparse.Namespace) -> int:
     with CaseStore.open(args.workspace, args.case) as case:
-        graph = case.export_graph()
+        if args.graph_command == "export" and args.with_knowledge:
+            with case.transaction():
+                graph = case.export_graph()
+                knowledge = case.export_intelligence()
+        else:
+            graph = case.export_graph()
+            knowledge = None
         if args.graph_command == "show" and args.entity:
             graph = _neighborhood(graph, args.entity)
         if args.graph_command == "export":
-            rendered = canonical_json(graph) + "\n"
+            if args.with_knowledge:
+                assert knowledge is not None
+                document = {**graph, "knowledge": knowledge}
+            else:
+                document = graph
+            rendered = canonical_json(document) + "\n"
             atomic_write_text(args.output, rendered)
             result: dict[str, Any] = {
                 "case_slug": case.slug,
                 "output": str(args.output),
                 "bytes": len(rendered.encode("utf-8")),
+                "includes_knowledge": args.with_knowledge,
             }
         else:
             result = graph
@@ -51,7 +71,11 @@ def run(args: argparse.Namespace) -> int:
     if args.json:
         print_json(result)
     elif args.graph_command == "export":
-        print(f"Exported graph for {result['case_slug']} to {result['output']}")
+        suffix = " with subject history and coverage" if args.with_knowledge else ""
+        print(
+            f"Exported graph{suffix} for "
+            f"{result['case_slug']} to {result['output']}"
+        )
     else:
         for entity in result["entities"]:
             print(f"{entity['id']}  {entity['kind']}  {entity['key']}")

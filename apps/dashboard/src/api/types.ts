@@ -7,6 +7,12 @@ export interface CaseCounts {
   readonly relationship_evidence_links: number;
   readonly finding_entity_links: number;
   readonly finding_evidence_links: number;
+  readonly subjects: number;
+  readonly subject_entity_links: number;
+  readonly claims: number;
+  readonly claim_evidence_links: number;
+  readonly coverage: number;
+  readonly coverage_evidence_links: number;
 }
 
 export interface CaseSummary {
@@ -18,6 +24,10 @@ export interface CaseSummary {
   readonly observation_modes: Readonly<Record<string, number>>;
   readonly finding_statuses: Readonly<Record<string, number>>;
   readonly finding_severities: Readonly<Record<string, number>>;
+  readonly subject_kinds: Readonly<Record<string, number>>;
+  readonly claim_bases: Readonly<Record<string, number>>;
+  readonly coverage_statuses: Readonly<Record<string, number>>;
+  readonly coverage_capabilities: Readonly<Record<string, number>>;
 }
 
 export interface CaseResponse {
@@ -328,6 +338,73 @@ export interface GraphResponse {
   readonly focus: string | null;
   readonly depth: 0 | 1;
   readonly page: PageMetadata;
+}
+
+export type SubjectCoverageStatus =
+  | "complete"
+  | "partial"
+  | "failed"
+  | "unavailable"
+  | "not-applicable";
+
+export interface SubjectClaimRecord {
+  readonly id: string;
+  readonly predicate: string;
+  readonly value: unknown;
+  readonly observed_at: string | null;
+  readonly basis: string;
+  readonly evidence_ids: readonly string[];
+  readonly changed: boolean;
+}
+
+export interface SubjectCoverageRecord {
+  readonly id: string;
+  readonly capability: string;
+  readonly status: SubjectCoverageStatus;
+  readonly started_at: string | null;
+  readonly finished_at: string | null;
+  readonly evidence_ids: readonly string[];
+  readonly scope: unknown;
+  readonly gaps: readonly string[];
+  readonly details: string;
+}
+
+export interface SubjectHistoryRecord {
+  readonly observation_id: string;
+  readonly collector: string;
+  readonly mode: ObservationMode;
+  readonly retrieved_at: string;
+}
+
+export interface SubjectDossierResponse {
+  readonly schema_version: "resurgam.dashboard.subject-dossier.v1";
+  readonly case_slug: string;
+  readonly subject: {
+    readonly id: string;
+    readonly kind: string;
+    readonly key: string;
+    readonly labels: readonly string[];
+    readonly entity_ids: readonly string[];
+    readonly snapshot_count: number;
+  };
+  readonly latest_observed_at: string | null;
+  readonly claims: readonly SubjectClaimRecord[];
+  readonly coverage: readonly SubjectCoverageRecord[];
+  readonly history: readonly SubjectHistoryRecord[];
+  readonly counts: {
+    readonly claims: number;
+    readonly projected_claims: number;
+    readonly redacted_claims: number;
+    readonly changed_claims: number;
+    readonly coverage_records: number;
+    readonly evidence: number;
+  };
+  readonly truncated: {
+    readonly claims: boolean;
+    readonly coverage: boolean;
+    readonly history: boolean;
+    readonly subject_snapshots: boolean;
+  };
 }
 
 export interface ApiErrorBody {

@@ -227,6 +227,22 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if endpoint.startswith("analyses/"):
             self._serve_ghidra(endpoint, query, include_body=include_body)
             return
+        if endpoint.startswith("entities/"):
+            segments = endpoint.split("/")
+            if len(segments) != 3 or segments[2] != "dossier":
+                raise DashboardQueryError(
+                    "route_not_found",
+                    "dashboard API route was not found",
+                    status=404,
+                )
+            if query:
+                raise DashboardQueryError(
+                    "unexpected_query",
+                    "subject dossier does not accept query parameters",
+                )
+            result = self.server.repository.subject_dossier(segments[1])
+            self._json_response(result, include_body=include_body)
+            return
         if "/" in endpoint or endpoint not in _KNOWN_QUERY_KEYS:
             raise DashboardQueryError(
                 "route_not_found",

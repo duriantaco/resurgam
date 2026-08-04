@@ -124,6 +124,12 @@ class OSINTCLITests(unittest.TestCase):
                 "relationship_evidence_links": 0,
                 "finding_entity_links": 0,
                 "finding_evidence_links": 0,
+                "subjects": 0,
+                "subject_entity_links": 0,
+                "claims": 0,
+                "claim_evidence_links": 0,
+                "coverage": 0,
+                "coverage_evidence_links": 0,
             },
         )
 
@@ -261,6 +267,11 @@ class OSINTCLITests(unittest.TestCase):
             {"available": False, "selected": False},
         )
         self.assertEqual(analysed["analysis"]["kind"], "analysis")
+        self.assertGreaterEqual(len(analysed["coverage"]), 1)
+        self.assertEqual(
+            {record["status"] for record in analysed["coverage"]},
+            {"complete"},
+        )
         inventory = analysed["analysis"]["properties"]["inventory"]
         self.assertEqual(inventory["format"], "script")
         self.assertEqual(inventory["sha256"], digest)
@@ -322,6 +333,30 @@ class OSINTCLITests(unittest.TestCase):
         self.assertEqual(
             json.loads(graph_path.read_text(encoding="utf-8")),
             graph,
+        )
+
+        knowledge_path = self.root / "graph-with-knowledge.json"
+        knowledge_export = self.invoke_json(
+            [
+                "graph",
+                "export",
+                "--with-knowledge",
+                "--output",
+                str(knowledge_path),
+                "--case",
+                slug,
+                "--workspace",
+                str(self.workspace),
+            ]
+        )
+        self.assertTrue(knowledge_export["includes_knowledge"])
+        knowledge_document = json.loads(knowledge_path.read_text(encoding="utf-8"))
+        self.assertEqual(knowledge_document["entities"], graph["entities"])
+        self.assertGreaterEqual(len(knowledge_document["knowledge"]["subjects"]), 1)
+        self.assertGreaterEqual(len(knowledge_document["knowledge"]["claims"]), 1)
+        self.assertEqual(
+            len(knowledge_document["knowledge"]["coverage"]),
+            len(analysed["coverage"]),
         )
 
         findings = self.invoke_json(
@@ -1021,7 +1056,17 @@ class OSINTCLITests(unittest.TestCase):
         self.assertEqual(receipt["collector"], "dns.system-resolver")
         self.assertEqual(
             receipt["counts"],
-            {"entities": 3, "relationships": 2, "findings": 0},
+            {
+                "entities": 3,
+                "relationships": 2,
+                "findings": 0,
+                "coverage": 1,
+            },
+        )
+        self.assertEqual(len(receipt["coverage_records"]), 1)
+        self.assertEqual(
+            receipt["coverage_records"][0]["capability"],
+            "dns.resolve-addresses",
         )
         self.assertEqual(
             result["summary"]["counts"]["entities"],
@@ -1037,6 +1082,27 @@ class OSINTCLITests(unittest.TestCase):
             },
         )
         self.assertEqual(resolver_calls[0][0], ("example.com", None))
+
+        with mock.patch(
+            "resurgam.cli.collect.select_collectors",
+            return_value=(collector,),
+        ):
+            status, stdout, stderr = self.invoke(
+                [
+                    "collect",
+                    "domain",
+                    "example.com",
+                    "--collector",
+                    "dns",
+                    "--case",
+                    slug,
+                    "--workspace",
+                    str(self.workspace),
+                ]
+            )
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn("Coverage: dns.resolve-addresses (complete)", stdout)
+        self.assertIn("Gap: CNAME chains and DNS TTLs were not collected.", stdout)
 
         graph = self.invoke_json(
             [

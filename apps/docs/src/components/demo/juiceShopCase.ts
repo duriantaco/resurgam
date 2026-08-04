@@ -440,18 +440,49 @@ export const juiceShopCase: DemoCase = {
       id: "domain",
       label: "juice-shop.github.io",
       kind: "domain",
+      subjectKey: "juice-shop.github.io",
+      identityBasis: "Exact domain kind and canonical key from the frozen case.",
       x: 92,
       y: 88,
       evidenceIds: [DNS_EVIDENCE, WEB_EVIDENCE],
+      latestFacts: [
+        {
+          id: "domain-addresses",
+          predicate: "resolves-to",
+          value:
+            "185.199.108.153, 185.199.109.153, 185.199.110.153, 185.199.111.153",
+          evidenceIds: [DNS_EVIDENCE],
+        },
+        {
+          id: "domain-web-root",
+          predicate: "exposes",
+          value: "https://juice-shop.github.io/",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: ["assessment-site-repository", "assessment-backend"],
       detail: "The public domain seed for DNS and one bounded HTTPS capture.",
     },
     {
       id: "ip-set",
       label: "4 public addresses",
       kind: "ip-set",
+      subjectKey: DNS_EVIDENCE,
+      identityBasis:
+        "Display aggregation over four IP entities in one DNS observation; this is not a single case entity.",
       x: 322,
       y: 36,
       evidenceIds: [DNS_EVIDENCE],
+      latestFacts: [
+        {
+          id: "ip-address-set",
+          predicate: "observed-address-set",
+          value:
+            "185.199.108.153, 185.199.109.153, 185.199.110.153, 185.199.111.153",
+          evidenceIds: [DNS_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: ["assessment-backend"],
       detail:
         "185.199.108.153 through 185.199.111.153 were observed at capture time.",
     },
@@ -459,9 +490,39 @@ export const juiceShopCase: DemoCase = {
       id: "web",
       label: "Public HTTPS root",
       kind: "web-service",
+      subjectKey: "https://juice-shop.github.io/",
+      identityBasis: "Exact web-service kind and endpoint key from the frozen case.",
       x: 322,
       y: 126,
       evidenceIds: [WEB_EVIDENCE],
+      latestFacts: [
+        {
+          id: "web-http-status",
+          predicate: "http-status",
+          value: "200",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+        {
+          id: "web-response-body",
+          predicate: "response-body",
+          value:
+            "16,149 bytes · SHA-256 4349bc4b78b66cedc80465022f3ebd1fd39e4cbcdb021afa9aeb0a347f958db4",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+        {
+          id: "web-server-header",
+          predicate: "header:server",
+          value: "GitHub.com",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+        {
+          id: "web-technology-signals",
+          predicate: "technology-signals-emitted",
+          value: "0 — no inference was emitted; this is not evidence of absence",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: ["assessment-site-repository", "assessment-backend"],
       detail:
         "One HTTP 200 response with bounded public delivery evidence and zero technology inferences.",
     },
@@ -469,9 +530,33 @@ export const juiceShopCase: DemoCase = {
       id: "certificate",
       label: "TLS certificate",
       kind: "tls-certificate",
+      subjectKey:
+        "sha256:32491b26bfaf7bfb556029ef32299ac4374db34d09eecd4ffd01f21b2c5a8567",
+      identityBasis: "Exact TLS-certificate kind and leaf digest from the frozen case.",
       x: 556,
       y: 72,
       evidenceIds: [WEB_EVIDENCE],
+      latestFacts: [
+        {
+          id: "certificate-subject",
+          predicate: "subject",
+          value: "commonName=*.github.io",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+        {
+          id: "certificate-issuer",
+          predicate: "issuer",
+          value: "US / Let's Encrypt / YR2",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+        {
+          id: "certificate-validity",
+          predicate: "declared-validity",
+          value: "2026-06-04T23:26:07Z to 2026-09-02T23:26:06Z",
+          evidenceIds: [WEB_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: ["assessment-backend"],
       detail:
         "The *.github.io leaf retained by a separate verified TLS probe. It is not cryptographically or session-bound to the captured HTTP response.",
     },
@@ -479,9 +564,26 @@ export const juiceShopCase: DemoCase = {
       id: "repository",
       label: "juice-shop/juice-shop",
       kind: "repository",
+      subjectKey: "juice-shop/juice-shop",
+      identityBasis: "Exact repository kind and canonical owner/name key from the frozen case.",
       x: 92,
       y: 274,
       evidenceIds: [RELEASE_EVIDENCE],
+      latestFacts: [
+        {
+          id: "repository-release-count",
+          predicate: "bounded-release-records",
+          value: "100",
+          evidenceIds: [RELEASE_EVIDENCE],
+        },
+        {
+          id: "repository-asset-count",
+          predicate: "bounded-release-asset-records",
+          value: "1,715",
+          evidenceIds: [RELEASE_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: ["assessment-site-repository", "assessment-archive-commit"],
       detail:
         "The separately collected public GitHub repository seed; no edge links it to the public domain.",
     },
@@ -489,18 +591,69 @@ export const juiceShopCase: DemoCase = {
       id: "release",
       label: "v20.1.1",
       kind: "release",
+      subjectKey: "github:juice-shop/juice-shop:v20.1.1",
+      identityBasis: "Exact release kind and provider/repository/tag key from the frozen case.",
       x: 322,
       y: 274,
       evidenceIds: [RELEASE_EVIDENCE],
+      latestFacts: [
+        {
+          id: "release-published-at",
+          predicate: "published-at",
+          value: "2026-06-23T23:08:27Z",
+          evidenceIds: [RELEASE_EVIDENCE],
+        },
+        {
+          id: "release-assets",
+          predicate: "has-asset-records",
+          value: "18",
+          evidenceIds: [RELEASE_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: ["assessment-archive-commit"],
       detail: "One of 100 public releases returned by the bounded API request.",
     },
     {
       id: "source-archive",
       label: "Source archive",
       kind: "artifact",
+      subjectKey:
+        "sha256:4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911",
+      identityBasis: "Exact artifact kind and content digest from the frozen case.",
       x: 556,
       y: 274,
       evidenceIds: [ARTIFACT_EVIDENCE, DECOMPOSITION_EVIDENCE],
+      latestFacts: [
+        {
+          id: "archive-byte-identity",
+          predicate: "sha256",
+          value: "4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911",
+          evidenceIds: [ARTIFACT_EVIDENCE],
+        },
+        {
+          id: "archive-size",
+          predicate: "size-bytes",
+          value: "17,315,630",
+          evidenceIds: [ARTIFACT_EVIDENCE],
+        },
+        {
+          id: "archive-members",
+          predicate: "member-occurrences",
+          value: "1,274 total · 1,241 unique digests · 33 duplicate occurrences",
+          evidenceIds: [DECOMPOSITION_EVIDENCE],
+        },
+        {
+          id: "archive-skipped",
+          predicate: "skipped-members",
+          value: "0",
+          evidenceIds: [DECOMPOSITION_EVIDENCE],
+        },
+      ],
+      gapAssessmentIds: [
+        "assessment-archive-commit",
+        "assessment-semantic-re",
+        "assessment-vulnerability",
+      ],
       detail:
         "Separately supplied v20.1.1 source bytes; no graph edge binds them to one exact commit.",
     },

@@ -13,7 +13,14 @@ from resurgam.intelligence.collectors.base import (
 )
 from resurgam.intelligence.collectors.http import BoundedHTTPClient
 from resurgam.intelligence.identifiers import normalize_identifier
-from resurgam.intelligence.model import Entity, Finding, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Finding,
+    Observation,
+    Relationship,
+    Subject,
+)
 from resurgam.intelligence.package_identity import canonical_package_entity
 
 
@@ -42,6 +49,7 @@ class OSVVulnerabilityCollector:
         if seed.kind not in self.metadata.seed_kinds:
             raise ValueError("OSV collector requires a CVE or vulnerability seed")
         identifier = normalize_identifier("vulnerability", seed.key)
+        started_at = _render_timestamp(self._clock())
         endpoint = "https://api.osv.dev/v1/vulns/" + quote(identifier, safe="-")
         response = self._client.get(endpoint)
         value = response.json()
@@ -135,12 +143,13 @@ class OSVVulnerabilityCollector:
             )
             relationships[relation.id] = relation
 
+        finished_at = _render_timestamp(self._clock())
         observation = Observation(
             collector=self.metadata.name,
             version=self.metadata.version,
             mode=self.metadata.mode,
             source_uri=response.url,
-            retrieved_at=_render_timestamp(self._clock()),
+            retrieved_at=finished_at,
             raw_sha256=response.sha256,
             properties={
                 "record_id": observed_identifier,
@@ -165,6 +174,28 @@ class OSVVulnerabilityCollector:
                 sorted(relationships.values(), key=lambda item: item.id)
             ),
             findings=(finding,),
+            coverage=(
+                Coverage(
+                    subject_id=Subject(
+                        vulnerability.kind,
+                        vulnerability.key,
+                    ).id,
+                    capability="vulnerability.osv-record",
+                    status="complete",
+                    started_at=started_at,
+                    finished_at=finished_at,
+                    evidence_ids=(observation.id,),
+                    scope={
+                        "provider": "OSV",
+                        "requested_identifier": identifier,
+                        "record_identifier": observed_identifier,
+                    },
+                    gaps=(
+                        "Artifact presence, affected-version matching, reachability, and exploitability were not evaluated.",
+                    ),
+                    details="One published OSV advisory record was retrieved.",
+                ),
+            ),
             raw_payload=response.body,
             raw_media_type=response.headers.get(
                 "content-type",

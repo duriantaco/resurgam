@@ -134,6 +134,42 @@ Store unrelated investigations in separate cases. A shared case can hold
 several leads, but a collector or analyst must cite evidence for every
 relationship or finding it adds.
 
+## One-shot captures and chronology
+
+Collection is explicit and one-shot. If a fresh capture is authorised and
+useful, repeat the same bounded command later:
+
+```bash
+resurgam collect domain juice-shop.github.io \
+  --case juice-shop-public \
+  --collector dns \
+  --collector web-surface
+
+resurgam graph export \
+  --case juice-shop-public \
+  --output juice-shop-public-with-history.json \
+  --with-knowledge
+```
+
+Each successful run records new timestamped observations, immutable claims
+linked to that evidence, and coverage for the capabilities attempted. Stable
+subjects join entity snapshots that share the same canonical kind and key;
+they do not make an older claim disappear. In the local dashboard, open
+**Graph** and select a map node or node-list row to read that subject's latest
+facts, observed changes, coverage and gaps, and evidence timeline.
+
+Coverage is always limited to its declared scope. `complete` for
+`web.https-root` means that bounded root operation completed; it says nothing
+about unrequested paths, referenced assets, APIs, ports, accounts, or the
+private backend. `partial` preserves a bounded result with known gaps, such as
+release metadata with another page available. No coverage record means only
+that coverage was not recorded, not that the property is absent.
+
+Different values across captures are observed changes, not automatically
+contradictions. Resurgam does not currently schedule collection, continuously
+monitor a target, calculate a semantic diff, explain the cause of a change, or
+decide which observation is correct.
+
 ## Deterministic review agent
 
 ```bash

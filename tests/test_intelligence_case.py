@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from resurgam.intelligence import (
+    DATABASE_SCHEMA_VERSION,
     SCHEMA_NAME,
     SCHEMA_VERSION,
     CaseStore,
@@ -153,6 +154,7 @@ class CaseStoreTests(unittest.TestCase):
                 store.schema_metadata,
                 {
                     "case_slug": "example-case",
+                    "database_schema_version": DATABASE_SCHEMA_VERSION,
                     "schema_name": SCHEMA_NAME,
                     "schema_version": SCHEMA_VERSION,
                 },

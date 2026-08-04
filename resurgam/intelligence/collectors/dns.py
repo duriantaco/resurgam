@@ -14,7 +14,13 @@ from resurgam.intelligence.collectors.base import (
     CollectorMetadata,
 )
 from resurgam.intelligence.identifiers import normalize_domain
-from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.model import (
+    Coverage,
+    Entity,
+    Observation,
+    Relationship,
+    Subject,
+)
 
 
 class DNSCollector:
@@ -42,6 +48,7 @@ class DNSCollector:
         domain = normalize_domain(seed.key)
         if domain.startswith("*."):
             raise ValueError("DNS collection requires a concrete domain, not a wildcard")
+        started_at = _render_timestamp(self._clock())
         try:
             answers = self._resolver(
                 domain,
@@ -120,6 +127,28 @@ class DNSCollector:
             observation=observation,
             entities=entities,
             relationships=relationships,
+            coverage=(
+                Coverage(
+                    subject_id=Subject(domain_entity.kind, domain_entity.key).id,
+                    capability="dns.resolve-addresses",
+                    status="complete",
+                    started_at=started_at,
+                    finished_at=timestamp,
+                    evidence_ids=(observation.id,),
+                    scope={
+                        "domain": domain,
+                        "record_types": ("A", "AAAA"),
+                        "resolver": "system-getaddrinfo",
+                    },
+                    gaps=(
+                        "CNAME chains and DNS TTLs were not collected.",
+                    ),
+                    details=(
+                        "The system resolver completed one bounded A/AAAA "
+                        "lookup for this domain."
+                    ),
+                ),
+            ),
             raw_payload=raw_payload,
             raw_media_type="application/json",
         )

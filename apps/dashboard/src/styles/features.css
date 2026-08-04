@@ -260,6 +260,238 @@
   font-size: 0.6rem;
 }
 
+.subject-inspector {
+  align-self: start;
+}
+
+.subject-inspector__body,
+.subject-dossier {
+  display: grid;
+  gap: 1rem;
+}
+
+.subject-inspector__identity {
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+}
+
+.subject-inspector__identity > div,
+.subject-dossier__section-heading,
+.subject-claim__heading,
+.subject-coverage__heading,
+.subject-history-list li > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.subject-inspector__identity > div {
+  justify-content: flex-start;
+}
+
+.subject-inspector__identity > div strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.subject-inspector__status,
+.subject-inspector__error,
+.subject-dossier__caveat,
+.subject-dossier__coverage-empty {
+  margin: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text-soft);
+  background: var(--surface-0);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.subject-inspector__status {
+  color: var(--cyan);
+  font-family: var(--mono);
+}
+
+.subject-inspector__error {
+  border-color: #5f3037;
+  background: var(--red-soft);
+}
+
+.subject-inspector__error p {
+  margin: 0.35rem 0 0.7rem;
+}
+
+.subject-dossier__summary,
+.subject-dossier__section {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.subject-dossier__summary p,
+.subject-dossier__timestamp {
+  margin: 0.55rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  line-height: 1.5;
+}
+
+.subject-dossier__section-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.subject-dossier__section-heading span {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+}
+
+.subject-claim-list,
+.subject-change-list,
+.subject-coverage-list,
+.subject-history-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subject-claim,
+.subject-coverage,
+.subject-history-list li,
+.subject-change-list li {
+  min-width: 0;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+}
+
+.subject-claim__heading strong,
+.subject-coverage__heading strong,
+.subject-change-list strong,
+.subject-history-list strong {
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.subject-claim__value {
+  margin-top: 0.55rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.subject-claim__metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin-top: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.6rem;
+}
+
+.subject-dossier__caveat {
+  margin-top: 0.65rem;
+  border-color: #71572c;
+  background: var(--amber-soft);
+}
+
+.subject-change-list li {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.subject-change-list span {
+  color: var(--text-muted);
+  font-size: 0.62rem;
+}
+
+.subject-dossier__coverage-empty {
+  margin-top: 0.7rem;
+  border-style: dashed;
+}
+
+.subject-dossier__coverage-empty strong {
+  color: var(--amber);
+}
+
+.subject-coverage__heading {
+  align-items: flex-start;
+}
+
+.subject-coverage > p,
+.subject-coverage__scope,
+.subject-coverage__gaps {
+  margin: 0.5rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  line-height: 1.5;
+}
+
+.subject-coverage__scope {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.subject-coverage__scope > strong {
+  color: var(--text-soft);
+}
+
+.subject-coverage__scope code {
+  max-height: 12rem;
+  overflow: auto;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.subject-coverage__gaps > strong {
+  color: var(--amber);
+}
+
+.subject-coverage__gaps ul {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0 0;
+  padding-left: 1rem;
+}
+
+.subject-history-list {
+  counter-reset: subject-history;
+}
+
+.subject-history-list li {
+  display: grid;
+  gap: 0.4rem;
+  counter-increment: subject-history;
+}
+
+.subject-history-list li::before {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  content: counter(subject-history, decimal-leading-zero);
+}
+
+.subject-history-list time,
+.subject-history-list code {
+  color: var(--text-muted);
+  font-size: 0.62rem;
+}
+
+.subject-dossier__truncation {
+  margin: 0.55rem 0 0;
+  color: var(--amber);
+  font-size: 0.62rem;
+}
+
 .record-section {
   display: grid;
   gap: 1rem;

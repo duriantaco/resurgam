@@ -293,6 +293,10 @@ def run(args: argparse.Namespace) -> int:
             isolation = tool_run["receipt"]["isolation"]
             print(f"Tool:        {tool_run['analyzer']} ({isolation['backend']})")
             print(f"Receipt:     sha256:{tool_run['receipt_sha256']}")
+        for coverage in result.get("coverage", ()):
+            print(f"Coverage:    {coverage['capability']} ({coverage['status']})")
+            for gap in coverage["gaps"]:
+                print(f"  Gap:       {gap}")
     elif args.artifact_command == "decompose":
         receipt = result["receipt"]
         print(f"Status:      {receipt['status']}")

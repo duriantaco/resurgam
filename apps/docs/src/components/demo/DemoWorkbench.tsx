@@ -245,7 +245,10 @@ export function DemoWorkbench({ investigation }: DemoWorkbenchProps) {
               />
             ) : null}
             {tab.id === "graph" ? (
-              <GraphView investigation={investigation} />
+              <GraphView
+                investigation={investigation}
+                onEvidence={showEvidence}
+              />
             ) : null}
             {tab.id === "evidence" ? (
               <EvidenceView
