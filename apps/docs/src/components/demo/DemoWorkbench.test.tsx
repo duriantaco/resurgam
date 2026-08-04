@@ -38,7 +38,9 @@ describe("DemoWorkbench", () => {
         name: "Three inputs. Three bounded tool routes.",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Direct target HTTPS request: yes")).toBeInTheDocument();
+    expect(
+      screen.getByText("Direct target HTTPS request and TLS probe: yes"),
+    ).toBeInTheDocument();
     expect(screen.getByText("Third-party API request: yes")).toBeInTheDocument();
     expect(screen.getByText("Analysis network access: none")).toBeInTheDocument();
     expect(screen.getByText("4", { selector: "strong" })).toBeInTheDocument();
@@ -196,7 +198,7 @@ describe("DemoWorkbench", () => {
       screen.getByRole("heading", { name: "Rebuild the same bounded case." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/makes one direct https-root request/i),
+      screen.getByText(/makes one direct https-root request.*separate verified tls probe/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/resurgam collect domain juice-shop.github.io/),
@@ -220,6 +222,11 @@ describe("DemoWorkbench", () => {
     expect(screen.getByText("0 signals")).toBeInTheDocument();
     expect(
       screen.getByText(/inconclusive result—not evidence that no framework exists/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /tls leaf is not cryptographically or session-bound to the http response/i,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Zero findings does not mean clean." }),

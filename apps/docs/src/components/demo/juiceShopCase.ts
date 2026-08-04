@@ -31,9 +31,9 @@ export const juiceShopCase: DemoCase = {
       id: "scope-domain",
       type: "Public domain",
       value: "juice-shop.github.io",
-      route: "System DNS resolution + one verified HTTPS-root fetch",
-      contact: "Direct target HTTPS request: yes",
-      yielded: "Delivery snapshot, TLS leaf, headers, body digest",
+      route: "System DNS resolution + one HTTPS-root request + separate verified TLS probe",
+      contact: "Direct target HTTPS request and TLS probe: yes",
+      yielded: "HTTP delivery snapshot plus a separately probed TLS leaf",
       evidenceIds: [DNS_EVIDENCE, WEB_EVIDENCE],
     },
     {
@@ -61,7 +61,7 @@ export const juiceShopCase: DemoCase = {
       status: "verified",
       title: "A timestamped public-delivery baseline",
       detail:
-        "The public HTTPS root returned HTTP 200, resolved to four IPv4 addresses, exposed a `server: GitHub.com` response header, and presented the retained *.github.io TLS leaf.",
+        "The public HTTPS root returned HTTP 200, resolved to four IPv4 addresses, and exposed a `server: GitHub.com` response header. A separate verified TLS probe retained the *.github.io leaf; that leaf is not cryptographically or session-bound to the HTTP response.",
       evidenceIds: [DNS_EVIDENCE, WEB_EVIDENCE],
     },
     {
@@ -313,7 +313,7 @@ export const juiceShopCase: DemoCase = {
       title: "The public HTTPS root returned HTTP 200 at capture time",
       strength: "observed",
       detail:
-        "The bounded capture retained the timestamped status, body digest and size, selected headers, and verified TLS certificate facts without retaining the body or fetching linked resources.",
+        "The bounded capture retained the timestamped status, body digest and size, and selected headers without retaining the body or fetching linked resources. TLS facts came from a separate verified probe and are not cryptographically or session-bound to the HTTP response.",
       evidenceIds: [WEB_EVIDENCE],
     },
     {
@@ -387,13 +387,13 @@ export const juiceShopCase: DemoCase = {
       id: WEB_EVIDENCE,
       collector: "web-surface",
       mode: "passive",
-      contact: "Network: direct target HTTPS request",
+      contact: "Network: direct HTTPS-root request plus separate verified TLS probe",
       sourceUri: "https://juice-shop.github.io/",
       capturedAt: "2026-08-03T13:45:14Z",
       rawSha256:
         "818b5cb0d9a077b06c66eec1ab6101c304d69b16ee2e123ef5d049cb8c265eee",
       summary:
-        "The explicit HTTPS-root fetch retained timestamped status, selected headers, TLS facts, body size, and body digest. It emitted zero technology signals and retained no response body.",
+        "The explicit HTTPS-root request retained timestamped status, selected headers, body size, and body digest. A separate verified probe retained TLS facts; they are not cryptographically or session-bound to the HTTP response. The collector emitted zero technology signals and retained no response body.",
     },
     {
       id: RELEASE_EVIDENCE,
@@ -473,7 +473,7 @@ export const juiceShopCase: DemoCase = {
       y: 72,
       evidenceIds: [WEB_EVIDENCE],
       detail:
-        "The verified *.github.io leaf certificate presented by the public HTTPS service.",
+        "The *.github.io leaf retained by a separate verified TLS probe. It is not cryptographically or session-bound to the captured HTTP response.",
     },
     {
       id: "repository",

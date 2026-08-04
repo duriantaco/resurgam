@@ -13,7 +13,9 @@ export function WebSurfaceView({
     <div className={styles.viewStack}>
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>One direct HTTPS-root request</span>
+          <span className={styles.eyebrow}>
+            One HTTPS-root request + separate TLS probe
+          </span>
           <h2>A delivery snapshot—not a backend fingerprint.</h2>
         </div>
         <span className={styles.statusCode}>HTTP {investigation.web.status}</span>
@@ -23,8 +25,10 @@ export function WebSurfaceView({
         <span>Analyst use</span>
         <p>
           Pin a public delivery state for later drift comparison and retain
-          auditable DNS, TLS, header, and body-digest facts. This does not
-          identify the private origin or application framework.
+          auditable DNS, header, body-digest, and separately probed TLS facts.
+          The TLS leaf is not cryptographically or session-bound to the HTTP
+          response. This does not identify the private origin or application
+          framework.
         </p>
       </div>
 
@@ -40,12 +44,13 @@ export function WebSurfaceView({
           <p>Observed response header; not proof of a private origin.</p>
         </article>
         <article>
-          <span>TLS leaf</span>
+          <span>Separate TLS probe</span>
           <strong>{investigation.web.tls.subject}</strong>
           <p>
             {investigation.web.tls.issuer}; valid{" "}
             {investigation.web.tls.validFrom.slice(0, 10)} to{" "}
-            {investigation.web.tls.validUntil.slice(0, 10)}.
+            {investigation.web.tls.validUntil.slice(0, 10)}. Not bound to the
+            HTTP session.
           </p>
         </article>
         <article>

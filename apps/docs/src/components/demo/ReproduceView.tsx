@@ -21,10 +21,11 @@ export function ReproduceView({
       <div className={styles.contactWarning}>
         <strong>Network contact warning</strong>
         <p>
-          The domain command resolves the hostname and makes one direct
-          HTTPS-root request. The repository command contacts GitHub&apos;s API.
-          Run only with appropriate authorisation and stop if the pinned archive
-          digest does not match.
+          The domain command resolves the hostname, makes one direct HTTPS-root
+          request, and performs a separate verified TLS probe whose leaf is not
+          cryptographically or session-bound to the HTTP response. The repository
+          command contacts GitHub&apos;s API. Run only with appropriate authorisation
+          and stop if the pinned archive digest does not match.
         </p>
       </div>
       <ol className={styles.commandList}>
