@@ -3,6 +3,7 @@ import Link from "@docusaurus/Link";
 import useBaseUrl from "@docusaurus/useBaseUrl";
 import Heading from "@theme/Heading";
 import Layout from "@theme/Layout";
+import { CapabilityMap } from "../components/capabilities/CapabilityMap";
 import styles from "./index.module.css";
 
 const surfaces = [
@@ -20,25 +21,6 @@ const surfaces = [
     eyebrow: "Reconstruction",
     title: "Verify behaviour",
     body: "For a narrow deterministic JSON CLI, generate a Python replacement and compare it with the original over executed cases.",
-  },
-] as const;
-
-const targets = [
-  {
-    name: "Public websites",
-    route: "A domain seed: DNS plus an explicit, bounded HTTPS-root fetch for TLS, headers and web-stack signals",
-  },
-  {
-    name: "Repositories and CVEs",
-    route: "Public releases and attributed vulnerability records",
-  },
-  {
-    name: "Supplied software artifacts",
-    route: "Packages, archives, binaries, mobile bundles, firmware and containers",
-  },
-  {
-    name: "Narrow executable CLIs",
-    route: "Behavioural reconstruction and differential verification",
   },
 ] as const;
 
@@ -62,17 +44,14 @@ export default function Home(): ReactNode {
                 software reconstruction.
               </p>
               <div className={styles.actions}>
-                <Link
-                  className="button button--primary button--lg"
-                  to="/demo"
-                >
-                  Explore the live Juice Shop case
-                </Link>
+                <a className="button button--primary button--lg" href="#capabilities">
+                  See exactly what it can analyse
+                </a>
                 <Link
                   className="button button--secondary button--lg"
-                  to="/docs/getting-started"
+                  to="/demo"
                 >
-                  Reproduce it locally
+                  Explore the Juice Shop case replay
                 </Link>
               </div>
             </div>
@@ -86,34 +65,8 @@ export default function Home(): ReactNode {
           </div>
         </section>
 
-        <section className={styles.targetSection} aria-labelledby="targets-heading">
-          <div className={styles.sectionIntro}>
-            <p className={styles.kicker}>What can be a target?</p>
-            <Heading as="h2" id="targets-heading">
-              Websites and software artifacts—not whole devices or servers.
-            </Heading>
-            <p>
-              Resurgam routes public identifiers and supplied bytes to different
-              tools. A domain can receive an explicit web-surface fetch; a
-              native binary may receive Ghidra analysis. A server or device is
-              not scanned as a whole.
-            </p>
-          </div>
-          <div className={styles.targetGrid}>
-            {targets.map((target) => (
-              <article key={target.name}>
-                <Heading as="h3">{target.name}</Heading>
-                <p>{target.route}</p>
-              </article>
-            ))}
-          </div>
-          <p className={styles.targetBoundary}>
-            A server or device is in scope only through a public website it
-            exposes, or through firmware, an app, or a binary that you supply.
-            Resurgam does not currently port-scan hosts, inspect live devices,
-            access accounts, crawl arbitrary pages, exploit systems, or discover
-            zero-days.
-          </p>
+        <section className={styles.capabilitySection} id="capabilities">
+          <CapabilityMap idPrefix="home" />
         </section>
 
         <section className={styles.surfaceSection} aria-labelledby="surfaces-heading">

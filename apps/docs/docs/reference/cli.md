@@ -54,7 +54,13 @@ resurgam artifact analyse PATH_OR_DIGEST --case CASE [--ghidra]
 ```
 
 `plan` explains typed tool applicability. It does not run the analyser.
-Decomposition and analysis never execute an extracted child automatically.
+`analyse` automatically scans supported ZIP/TAR/gzip or direct JSON/text inputs
+for npm/Python manifests. Structurally recognised Docker-save/OCI TAR archives
+also receive bounded image/config/layer metadata analysis; APK/AAB/IPA inputs
+receive bounded mobile metadata/member-evidence analysis. Applicable profiles
+emit immutable result/receipt records and evidence-linked graph facts.
+Decomposition and analysis never execute an extracted child, package script,
+import, build backend, container image, or mobile application.
 
 ## Graph and findings
 

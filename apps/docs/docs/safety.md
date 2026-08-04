@@ -26,10 +26,15 @@ plaintext.
 
 ## Parsing versus execution
 
-Artifact ingestion, archive recognition, and generic fallback inventory still
-parse untrusted bytes in the host process. Safe archive traversal avoids
-materialising member paths and applies shared depth, count, byte, ratio, and
-time budgets, but parser timeouts are cooperative.
+Artifact ingestion, archive recognition, npm/Python manifest parsing,
+Docker/OCI metadata parsing, APK/AAB/IPA metadata parsing, and generic fallback
+inventory still parse untrusted bytes in the host process.
+Safe archive traversal avoids materialising member paths and applies shared
+depth, count, byte, ratio, and time budgets. The ecosystem route adds bounded
+manifest/document/dependency/script/entry-point budgets and never invokes a
+package manager, build backend, import, or script. Container/mobile routes do
+not execute an image or application, but their archive/JSON/plist parsing is
+still in-process and their timeouts are cooperative.
 
 Supported ELF inventory and optional Ghidra run in fixed, network-disabled,
 read-only Docker profiles. They do not execute the target. Use a disposable VM
@@ -48,14 +53,29 @@ sources plus an explicitly selected concrete-domain HTTPS root.
 the HTTP transport to the validated public address set, verifies the TLS peer,
 allows redirects only within the same HTTPS origin, and uses a ten-second
 timeout and 512 KiB response limit. It retains selected bounded metadata and a
-body digest rather than the body. This is direct target contact even though it
-is read-only and bounded.
+body digest rather than the body. Supported resource references are inventoried
+from the root HTML but are not fetched. The certificate is collected through a
+separate verified probe and is not bound to the HTTP connection. This is direct
+target contact even though it is read-only and bounded.
 
 There is no arbitrary crawler, port/network/device scanner, subdomain
 enumerator, or exploitation path. A public server or device is visible only
 through the scoped website/domain surface. Authenticated sources require
 permission, and a provided token must be acceptable for the requested metadata
 access. Resurgam does not access accounts or private backends.
+
+Public availability alone is not authorisation. Prefer owned systems,
+explicitly authorised engagements, permissively licensed open-source
+artifacts, and intentionally vulnerable training systems whose rules permit
+the intended request. Acquiring a mobile package or container image does not
+automatically grant permission to redistribute its bytes or derived sensitive
+metadata.
+
+The container metadata inventory omits environment values and redacts
+recognised secret-shaped entrypoint/command arguments, but this is not a secret
+scanner. Resurgam retains the supplied archive by design, and generic strings
+or other analyser output may expose the original values. Protect the entire
+case and its exports as sensitive.
 
 ## Dashboard boundary
 

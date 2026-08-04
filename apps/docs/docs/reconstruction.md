@@ -10,6 +10,17 @@ a Python replacement, and compares the original and clone under the same
 policy. It does not recover original source code, variable names, comments, or
 all unobserved behaviour.
 
+Here the investigation subject and concrete input are the same executable
+program: Resurgam must be allowed to run it repeatedly. A package archive,
+website domain, CVE record, mobile app, container archive, or firmware image is
+**not** automatically a reconstruction target. Those inputs use public-surface
+or static artifact analysis until a separately authorised, compatible runnable
+interface is provided.
+
+This is analysis depth 5—observed behaviour. It complements declared package
+metadata and native static analysis; it does not upgrade their declarations or
+decompilation into runtime proof.
+
 ## Do not confuse the two modes
 
 | Mode | Current state |
@@ -17,9 +28,9 @@ all unobserved behaviour.
 | Standalone `reconstruct TARGET` and `verify` | Executes supported targets, generates a clone, and performs differential comparison |
 | Case-bound `reconstruct --plan --case ...` | Static eligibility planning only; no target execution, clone publication, or verification |
 
-The first release is deliberately narrow: deterministic Linux x86-64
-command-line targets with JSON-compatible input and output and limited
-filesystem effects in a disposable work directory.
+The executable route is deliberately narrow: deterministic Linux x86-64
+command-line targets with JSON-compatible input and output, no required
+network or GUI, and limited filesystem effects in a disposable work directory.
 
 ## Runnable shipping-calculator example
 
@@ -62,6 +73,9 @@ Observed agreement:       100.00%
 `100.00%` means the clone matched the original over those eight executed cases.
 It is not proof over every possible input. Unavailable coverage remains
 explicitly unavailable.
+
+It also does not mean that Resurgam recovered the original implementation. Two
+different programs can agree on the executed probes.
 
 ## Observe before reconstructing
 
@@ -115,8 +129,16 @@ statically eligible for the future case-bound route. It does not prove the
 program implements that interface, is safe, has been reconstructed, or has
 been verified.
 
+Case-bound reconstruction does not yet consume npm/Python manifest entry
+points, execute a case artifact, publish a generated clone, or add differential
+verification evidence to the case graph.
+
 ## Execution safety
 
 The Docker backend is the production-intended boundary. The local backend is
 only for reviewed, trusted fixtures and requires `--backend local
 --allow-local`. Never use that opt-in for unknown or untrusted code.
+
+Execution is not malware detonation. The sandbox constrains the supported
+interface; it is not a general mobile, firmware, container, browser, or hostile
+sample laboratory.

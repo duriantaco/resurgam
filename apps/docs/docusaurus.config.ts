@@ -62,7 +62,7 @@ const config: Config = {
         src: "img/mark.svg",
       },
       items: [
-        { to: "/demo", label: "Live example", position: "left" },
+        { to: "/demo", label: "Case replay", position: "left" },
         {
           to: "/docs/getting-started",
           label: "Run locally",
@@ -79,7 +79,7 @@ const config: Config = {
         {
           title: "Start",
           items: [
-            { label: "Live Juice Shop example", to: "/demo" },
+            { label: "Interactive Juice Shop case replay", to: "/demo" },
             {
               label: "Reproduce the investigation",
               to: "/docs/getting-started",
