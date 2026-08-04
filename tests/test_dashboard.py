@@ -22,10 +22,12 @@ from resurgam.dashboard.repository import (
 from resurgam.dashboard.server import create_dashboard_server
 from resurgam.intelligence import (
     CaseStore,
+    Coverage,
     Entity,
     Finding,
     Observation,
     Relationship,
+    Subject,
 )
 
 
@@ -97,6 +99,111 @@ class DashboardRepositoryTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(DashboardQueryError, "zero or one"):
             self.repository.graph(PageRequest(), depth=2)
+
+    def test_subject_dossier_groups_snapshots_changes_coverage_and_evidence(
+        self,
+    ) -> None:
+        earlier = Entity(
+            "domain",
+            "example.test",
+            "Earlier label",
+            {"provider": "system-resolver", "secret": "must-not-project"},
+        )
+        later = Entity(
+            "domain",
+            "example.test",
+            "Latest label",
+            {"provider": "registry", "secret": "still-private"},
+        )
+        first_evidence = Observation(
+            "fixture.first",
+            "1",
+            "passive",
+            "https://example.test/first",
+            "2026-08-04T10:00:00+08:00",
+            "7" * 64,
+        )
+        second_evidence = Observation(
+            "fixture.second",
+            "1",
+            "passive",
+            "https://example.test/second",
+            "2026-08-04T03:00:00Z",
+            "8" * 64,
+        )
+        subject = Subject("domain", "example.test")
+        coverage = Coverage(
+            subject_id=subject.id,
+            capability="web.https-root",
+            status="partial",
+            started_at="2026-08-04T02:59:59Z",
+            finished_at="2026-08-04T03:00:00Z",
+            evidence_ids=(second_evidence.id,),
+            scope={"url": "https://example.test/", "crawl_depth": 0},
+            gaps=("Referenced resources were not fetched.",),
+            details="One bounded root request completed.",
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            for entity, evidence in (
+                (earlier, first_evidence),
+                (later, second_evidence),
+            ):
+                case.add_entity(entity)
+                case.add_observation(evidence)
+                case.link_entity_evidence(entity.id, evidence.id)
+            case.add_coverage(coverage)
+
+        dossier = self.repository.subject_dossier(earlier.id)
+
+        self.assertEqual(
+            dossier["schema_version"],
+            "resurgam.dashboard.subject-dossier.v1",
+        )
+        self.assertEqual(dossier["subject"]["id"], subject.id)
+        self.assertEqual(dossier["subject"]["snapshot_count"], 3)
+        self.assertEqual(dossier["latest_observed_at"], "2026-08-04T03:00:00Z")
+        provider = next(
+            claim
+            for claim in dossier["claims"]
+            if claim["predicate"] == "property · provider"
+        )
+        self.assertEqual(provider["value"], "registry")
+        self.assertTrue(provider["changed"])
+        self.assertEqual(dossier["counts"]["changed_claims"], 2)
+        self.assertGreaterEqual(dossier["counts"]["redacted_claims"], 2)
+        self.assertEqual(dossier["coverage"][0]["status"], "partial")
+        self.assertEqual(
+            dossier["coverage"][0]["scope"],
+            {"url": "https://example.test/", "crawl_depth": 0},
+        )
+        self.assertEqual(
+            dossier["coverage"][0]["evidence_ids"],
+            [second_evidence.id],
+        )
+        rendered = canonical(dossier)
+        self.assertNotIn("must-not-project", rendered)
+        self.assertNotIn("still-private", rendered)
+
+    def test_subject_dossier_rejects_unknown_or_malformed_entities(self) -> None:
+        for entity_id in ("bad", "entity_" + "f" * 64):
+            with self.subTest(entity_id=entity_id), self.assertRaises(
+                DashboardQueryError
+            ) as raised:
+                self.repository.subject_dossier(entity_id)
+            self.assertEqual(raised.exception.status, 404)
+
+    def test_subject_dossier_enforces_selected_subject_source_bounds(self) -> None:
+        with (
+            mock.patch(
+                "resurgam.dashboard.repository.MAX_DOSSIER_SOURCE_CLAIMS",
+                0,
+            ),
+            self.assertRaises(DashboardQueryError) as raised,
+        ):
+            self.repository.subject_dossier(self.records["artifact"].id)
+
+        self.assertEqual(raised.exception.status, 413)
+        self.assertEqual(raised.exception.code, "subject_too_large")
 
     def test_analysis_and_tool_run_are_whitelisted_summaries(self) -> None:
         analyses = self.repository.analyses(PageRequest())
@@ -295,6 +402,35 @@ class DashboardServerTests(unittest.TestCase):
         )
         self.assertEqual(status, 404)
 
+    def test_api_exposes_a_bounded_subject_dossier(self) -> None:
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        entity_id = self.records["artifact"].id
+        status, _, body = self._request(
+            "GET",
+            f"/api/v1/cases/demo/entities/{entity_id}/dossier",
+            headers=headers,
+        )
+        self.assertEqual(status, 200)
+        dossier = strict_json_loads(body)
+        self.assertEqual(
+            dossier["schema_version"],
+            "resurgam.dashboard.subject-dossier.v1",
+        )
+        self.assertEqual(dossier["subject"]["kind"], "artifact")
+        rendered = canonical(dossier)
+        self.assertNotIn("/private/secret/artifact", rendered)
+
+        status, _, body = self._request(
+            "GET",
+            f"/api/v1/cases/demo/entities/{entity_id}/dossier?unexpected=1",
+            headers=headers,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            strict_json_loads(body)["error"]["code"],
+            "unexpected_query",
+        )
+
     def test_api_requests_do_not_modify_case_database(self) -> None:
         database = self.workspace / "cases" / "demo" / "case.sqlite3"
         before = _sha256(database)
@@ -308,6 +444,7 @@ class DashboardServerTests(unittest.TestCase):
             "/findings",
             "/observations",
             "/tool-runs",
+            f"/entities/{self.records['artifact'].id}/dossier",
         ):
             status, _, _ = self._request(
                 "GET", f"/api/v1/cases/demo{endpoint}", headers=headers

@@ -12,7 +12,9 @@ export function OverviewView({ summary }: OverviewViewProps) {
   const evidenceLinks =
     summary.counts.entity_evidence_links +
     summary.counts.relationship_evidence_links +
-    summary.counts.finding_evidence_links;
+    summary.counts.finding_evidence_links +
+    summary.counts.claim_evidence_links +
+    summary.counts.coverage_evidence_links;
 
   return (
     <div className="view-stack">
@@ -25,9 +27,9 @@ export function OverviewView({ summary }: OverviewViewProps) {
 
       <section className="metric-grid" aria-label="Case totals">
         <MetricCard
-          label="Entities"
-          value={formatInteger(summary.counts.entities)}
-          detail={`${formatInteger(summary.counts.relationships)} relationships`}
+          label="Stable subjects"
+          value={formatInteger(summary.counts.subjects)}
+          detail={`${formatInteger(summary.counts.entities)} evidence snapshots`}
         />
         <MetricCard
           label="Evidence"
@@ -36,24 +38,24 @@ export function OverviewView({ summary }: OverviewViewProps) {
           accent="green"
         />
         <MetricCard
-          label="Findings"
-          value={formatInteger(summary.counts.findings)}
-          detail={`${formatInteger(summary.finding_statuses.confirmed ?? 0)} confirmed`}
+          label="Evidence claims"
+          value={formatInteger(summary.counts.claims)}
+          detail="Timestamped and traceable"
           accent="amber"
         />
         <MetricCard
-          label="Artifact nodes"
-          value={formatInteger(summary.entity_kinds.artifact ?? 0)}
-          detail="Content-addressed inputs"
+          label="Coverage records"
+          value={formatInteger(summary.counts.coverage)}
+          detail={`${formatInteger(summary.coverage_statuses.partial ?? 0)} partial · ${formatInteger(summary.coverage_statuses.failed ?? 0)} failed`}
           accent="violet"
         />
       </section>
 
       <div className="two-column-grid">
         <BreakdownList
-          title="Entity types"
-          values={summary.entity_kinds}
-          emptyLabel="No entities have been recorded."
+          title="Stable subject types"
+          values={summary.subject_kinds}
+          emptyLabel="No stable subjects have been recorded."
         />
         <BreakdownList
           title="Evidence modes"
@@ -66,9 +68,14 @@ export function OverviewView({ summary }: OverviewViewProps) {
           emptyLabel="No relationships have been recorded."
         />
         <BreakdownList
-          title="Finding severity"
-          values={summary.finding_severities}
-          emptyLabel="No findings have been assessed."
+          title="Coverage status"
+          values={summary.coverage_statuses}
+          emptyLabel="No bounded coverage has been recorded."
+        />
+        <BreakdownList
+          title="Executed capabilities"
+          values={summary.coverage_capabilities}
+          emptyLabel="No collector or analyser coverage has been recorded."
         />
       </div>
 

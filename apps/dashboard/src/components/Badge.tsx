@@ -10,7 +10,7 @@ export function Badge({ children, tone = "neutral" }: BadgeProps) {
 }
 
 const DANGER_VALUES = new Set(["critical", "high", "failed", "error", "timed-out"]);
-const WARNING_VALUES = new Set(["medium", "candidate", "partial", "warning"]);
+const WARNING_VALUES = new Set(["medium", "candidate", "partial", "unavailable", "warning"]);
 const SUCCESS_VALUES = new Set(["confirmed", "complete", "completed", "success", "resolved"]);
 const INFO_VALUES = new Set(["low", "informational", "passive", "supplied", "derived"]);
 

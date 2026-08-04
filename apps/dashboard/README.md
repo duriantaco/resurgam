@@ -38,6 +38,7 @@ The versioned, case-scoped API is GET-only:
 | --- | --- |
 | `/api/v1/cases/{slug}` | Case summary and counts |
 | `/api/v1/cases/{slug}/graph` | Bounded overview or one-hop focused neighborhood |
+| `/api/v1/cases/{slug}/entities/{id}/dossier` | Stable subject identity, latest claims, observed changes, declared coverage/gaps, and evidence history for one entity snapshot |
 | `/api/v1/cases/{slug}/artifacts` | Content-addressed artifact summaries |
 | `/api/v1/cases/{slug}/analyses` | Analyzer and Ghidra status summaries |
 | `/api/v1/cases/{slug}/findings` | Assessed claims and evidence identifiers |
@@ -48,4 +49,6 @@ The versioned, case-scoped API is GET-only:
 List responses use opaque cursor pagination. Browser projections are allowlisted and exclude
 private filesystem paths, artifact bytes, raw tool streams, and arbitrary analysis files. Ghidra
 views resolve only case-bound analysis and indexed function identifiers after manifest validation;
-decompilation is capped and the structured documents are paged.
+decompilation is capped and the structured documents are paged. Subject dossiers are bounded and
+redact non-display-safe entity properties; missing coverage is not represented as evidence of
+absence, and differing recorded values are not automatically treated as contradictions.

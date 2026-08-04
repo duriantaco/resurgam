@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlsplit, urlunsplit
@@ -22,6 +24,91 @@ MAX_GRAPH_RESPONSE_RECORDS = 1_501
 MAX_TEXT = 2_048
 MAX_DETAILS = 8_192
 MAX_LIST_ITEMS = 128
+MAX_DOSSIER_CLAIMS = 64
+MAX_DOSSIER_COVERAGE = 32
+MAX_DOSSIER_HISTORY = 64
+MAX_SUBJECT_SNAPSHOTS = 128
+MAX_CLAIM_VALUE_BYTES = 8 * 1024
+MAX_DOSSIER_SOURCE_CLAIMS = 4_096
+MAX_DOSSIER_SOURCE_COVERAGE = 1_024
+
+# Subject dossiers deliberately expose only analyst-useful, non-secret fields.
+# Full values remain available in the authenticated local case export.
+_SAFE_SUBJECT_PROPERTIES: dict[str, frozenset[str]] = {
+    "analysis": frozenset(
+        {
+            "artifact_sha256",
+            "configuration_sha256",
+            "output_sha256",
+            "result_sha256",
+            "status",
+        }
+    ),
+    "artifact": frozenset(
+        {"architecture", "format", "media_type", "sha256", "size"}
+    ),
+    "container-image": frozenset(
+        {"architecture", "config_digest", "created", "image_digest", "os"}
+    ),
+    "container-layer": frozenset(
+        {"declared_size", "digest", "media_type", "ordinal"}
+    ),
+    "decomposition": frozenset(
+        {"archive_kind", "artifact_sha256", "counts", "status", "stop_reason"}
+    ),
+    "domain": frozenset({"provider"}),
+    "ip": frozenset({"public", "version"}),
+    "mobile-application": frozenset(
+        {"build_version", "bundle_id", "minimum_os", "platform", "version"}
+    ),
+    "package": frozenset(
+        {"ecosystem", "name", "private", "purl", "requires_runtime", "version"}
+    ),
+    "package-manifest": frozenset(
+        {"ecosystem", "kind", "path", "sha256", "status"}
+    ),
+    "release": frozenset(
+        {
+            "created_at",
+            "draft",
+            "prerelease",
+            "provider_id",
+            "published_at",
+            "tag",
+            "url",
+        }
+    ),
+    "release-asset": frozenset(
+        {"content_type", "digest", "download_count", "size"}
+    ),
+    "repository": frozenset({"provider"}),
+    "technology": frozenset({"category", "name"}),
+    "tls-certificate": frozenset(
+        {"issuer", "leaf_sha256", "not_after", "not_before", "san_dns_names", "subject"}
+    ),
+    "url": frozenset({"reference_type"}),
+    "vulnerability": frozenset(
+        {"modified", "published", "schema_version", "withdrawn"}
+    ),
+    "web-origin": frozenset({"fetched"}),
+    "web-resource": frozenset(
+        {"fetched", "kind", "same_origin", "sha256", "url"}
+    ),
+    "web-service": frozenset(
+        {
+            "contact",
+            "content_type",
+            "final_url",
+            "final_url_fragment_present",
+            "final_url_query_present",
+            "http_status",
+            "port",
+            "response_body_bytes",
+            "response_body_sha256",
+            "scheme",
+        }
+    ),
+}
 
 
 class DashboardQueryError(ValueError):
@@ -302,6 +389,132 @@ class DashboardRepository:
             "depth": depth,
         }
 
+    def subject_dossier(self, entity_id: str) -> dict[str, object]:
+        """Return one bounded, evidence-aware projection for a stable subject."""
+
+        if not isinstance(entity_id, str) or not re.fullmatch(
+            r"entity_[0-9a-f]{64}", entity_id
+        ):
+            raise DashboardQueryError(
+                "entity_not_found",
+                "entity is not present in the selected case",
+                status=404,
+            )
+        with CaseStore.open(self.workspace, self.case_slug) as case:
+            summary = case.summary()
+            counts = summary["counts"]
+            total = sum(
+                int(counts[name])
+                for name in (
+                    "entities",
+                    "relationships",
+                    "observations",
+                    "findings",
+                )
+            )
+            if total > MAX_SNAPSHOT_RECORDS:
+                raise DashboardQueryError(
+                    "case_too_large",
+                    "case exceeds the current bounded dashboard snapshot limit",
+                    status=413,
+                )
+            subject = case.subject_for_entity(entity_id)
+            if subject is None:
+                raise DashboardQueryError(
+                    "entity_not_found",
+                    "entity is not present in the selected case",
+                    status=404,
+                )
+            subject_counts = case.subject_knowledge_counts(subject.id)
+            if (
+                subject_counts["claims"] > MAX_DOSSIER_SOURCE_CLAIMS
+                or subject_counts["coverage"] > MAX_DOSSIER_SOURCE_COVERAGE
+            ):
+                raise DashboardQueryError(
+                    "subject_too_large",
+                    "subject exceeds the current bounded dossier limit",
+                    status=413,
+                )
+            claims = case.list_claims(subject_id=subject.id)
+            coverage = case.list_coverage(subject_id=subject.id)
+            graph = case.export_graph()
+
+        entity_versions = [
+            record
+            for record in graph["entities"]
+            if record["kind"] == subject.kind and record["key"] == subject.key
+        ]
+        entity_ids = {str(record["id"]) for record in entity_versions}
+        evidence_ids = {
+            evidence_id
+            for record in (*claims, *coverage)
+            for evidence_id in record.evidence_ids
+        }
+        evidence_ids.update(
+            str(link["evidence_id"])
+            for link in graph["evidence_links"]["entities"]
+            if str(link["entity_id"]) in entity_ids
+        )
+        observations = {
+            str(record["id"]): record for record in graph["observations"]
+        }
+        history = sorted(
+            (
+                _project_subject_history(observations[evidence_id])
+                for evidence_id in evidence_ids
+                if evidence_id in observations
+            ),
+            key=lambda record: (
+                _timestamp(str(record["retrieved_at"])),
+                str(record["observation_id"]),
+            ),
+            reverse=True,
+        )
+        projected_claims, changed_claims, redacted_claims = (
+            _materialise_subject_claims(claims, subject_kind=subject.kind)
+        )
+        ordered_coverage = sorted(
+            (_project_subject_coverage(item.to_dict()) for item in coverage),
+            key=lambda record: (
+                _timestamp(str(record["finished_at"])),
+                str(record["id"]),
+            ),
+            reverse=True,
+        )
+        labels = sorted({str(record["label"]) for record in entity_versions})
+        return {
+            "schema_version": "resurgam.dashboard.subject-dossier.v1",
+            "case_slug": self.case_slug,
+            "subject": {
+                "id": subject.id,
+                "kind": _text(subject.kind, 128),
+                "key": _text(subject.key, 1_024),
+                "labels": [_text(label, 512) for label in labels[:MAX_LIST_ITEMS]],
+                "entity_ids": sorted(entity_ids)[:MAX_SUBJECT_SNAPSHOTS],
+                "snapshot_count": len(entity_ids),
+            },
+            "latest_observed_at": (
+                str(history[0]["retrieved_at"]) if history else None
+            ),
+            "claims": projected_claims[:MAX_DOSSIER_CLAIMS],
+            "coverage": ordered_coverage[:MAX_DOSSIER_COVERAGE],
+            "history": history[:MAX_DOSSIER_HISTORY],
+            "counts": {
+                "claims": subject_counts["claims"],
+                "projected_claims": len(projected_claims),
+                "redacted_claims": redacted_claims,
+                "changed_claims": changed_claims,
+                "coverage_records": subject_counts["coverage"],
+                "evidence": len(history),
+            },
+            "truncated": {
+                "claims": len(projected_claims) > MAX_DOSSIER_CLAIMS,
+                "coverage": len(ordered_coverage) > MAX_DOSSIER_COVERAGE,
+                "history": len(history) > MAX_DOSSIER_HISTORY,
+                "subject_snapshots": len(entity_ids) > MAX_SUBJECT_SNAPSHOTS,
+            },
+        }
+
     def _snapshot(self) -> dict[str, list[dict[str, Any]]]:
         with CaseStore.open(self.workspace, self.case_slug) as case:
             summary = case.summary()
@@ -433,6 +646,139 @@ def _project_relationship(record: dict[str, Any]) -> dict[str, object]:
         "predicate": _text(record.get("predicate"), 128),
         "target_id": _text(record.get("target_id")),
     }
+
+
+def _materialise_subject_claims(
+    claims: Iterable[Any],
+    *,
+    subject_kind: str,
+) -> tuple[list[dict[str, object]], int, int]:
+    """Select the latest observed value per stable fact slot."""
+
+    grouped: dict[str, list[tuple[dict[str, Any], str]]] = {}
+    redacted = 0
+    for claim in claims:
+        record = claim.to_dict()
+        selected = _claim_slot(record, subject_kind=subject_kind)
+        if selected is None:
+            redacted += 1
+            continue
+        slot, display = selected
+        grouped.setdefault(slot, []).append((record, display))
+
+    projected: list[dict[str, object]] = []
+    changed_count = 0
+    for slot in sorted(grouped):
+        records = sorted(
+            grouped[slot],
+            key=lambda item: (
+                _timestamp(str(item[0]["observed_at"])),
+                str(item[0]["id"]),
+            ),
+        )
+        signatures = {
+            canonical_json(
+                {
+                    "value": record["value"],
+                    "qualifiers": record["qualifiers"],
+                }
+            )
+            for record, _display in records
+        }
+        changed = len(signatures) > 1
+        if changed:
+            changed_count += 1
+        latest, display = records[-1]
+        evidence_ids = latest.get("evidence_ids")
+        projected.append(
+            {
+                "id": _text(latest.get("id")),
+                "predicate": _text(display, 512),
+                "value": _bounded_claim_value(latest.get("value")),
+                "observed_at": _text(latest.get("observed_at"), 128),
+                "basis": _text(latest.get("basis"), 64),
+                "evidence_ids": _text_list(
+                    evidence_ids,
+                    limit=MAX_LIST_ITEMS,
+                    text_limit=128,
+                ),
+                "changed": changed,
+            }
+        )
+    projected.sort(key=lambda item: (str(item["predicate"]), str(item["id"])))
+    return projected, changed_count, redacted
+
+
+def _claim_slot(
+    record: Mapping[str, Any],
+    *,
+    subject_kind: str,
+) -> tuple[str, str] | None:
+    predicate = _text(record.get("predicate"), 256)
+    qualifiers = _mapping(record.get("qualifiers"))
+    if predicate == "resurgam.entity.label":
+        return "entity.label", "label"
+    if predicate == "resurgam.entity.property":
+        name = _text(qualifiers.get("name"), 256)
+        if name not in _SAFE_SUBJECT_PROPERTIES.get(subject_kind, frozenset()):
+            return None
+        return f"entity.property:{name}", f"property · {name}"
+    if predicate.startswith("relationship."):
+        value = _mapping(record.get("value"))
+        target_id = _optional_text(value.get("target_subject_id"), 128) or "unknown"
+        target_kind = _optional_text(value.get("target_kind"), 128) or "subject"
+        target_key = _optional_text(value.get("target_key"), 256) or target_id
+        return (
+            f"{predicate}:{target_id}",
+            f"{predicate.removeprefix('relationship.')} → {target_kind}:{target_key}",
+        )
+    return predicate, predicate
+
+
+def _bounded_claim_value(value: object) -> object:
+    try:
+        encoded = canonical_json(value).encode("utf-8")
+    except (TypeError, ValueError):
+        return {"omitted": True, "reason": "invalid JSON value"}
+    if len(encoded) <= MAX_CLAIM_VALUE_BYTES:
+        return value
+    return {
+        "omitted": True,
+        "reason": "value exceeds dashboard bound",
+        "canonical_bytes": len(encoded),
+        "sha256": hashlib.sha256(encoded).hexdigest(),
+    }
+
+
+def _project_subject_coverage(record: Mapping[str, Any]) -> dict[str, object]:
+    return {
+        "id": _text(record.get("id")),
+        "capability": _text(record.get("capability"), 256),
+        "status": _text(record.get("status"), 64),
+        "started_at": _text(record.get("started_at"), 128),
+        "finished_at": _text(record.get("finished_at"), 128),
+        "evidence_ids": _text_list(
+            record.get("evidence_ids"),
+            limit=MAX_LIST_ITEMS,
+            text_limit=128,
+        ),
+        "scope": _bounded_claim_value(record.get("scope")),
+        "gaps": _text_list(record.get("gaps"), limit=32, text_limit=512),
+        "details": _text(record.get("details"), MAX_DETAILS),
+    }
+
+
+def _project_subject_history(record: Mapping[str, Any]) -> dict[str, object]:
+    return {
+        "observation_id": _text(record.get("id")),
+        "collector": _text(record.get("collector"), 256),
+        "mode": _text(record.get("mode"), 64),
+        "retrieved_at": _text(record.get("retrieved_at"), 128),
+    }
+
+
+def _timestamp(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def _project_artifact(record: dict[str, Any]) -> dict[str, object]:

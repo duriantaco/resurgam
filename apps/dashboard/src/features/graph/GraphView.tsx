@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ApiClient } from "../../api/client";
-import type { EntityRecord } from "../../api/types";
 import { useApiResource } from "../../api/useApiResource";
 import { Badge } from "../../components/Badge";
 import { PageHeader } from "../../components/PageHeader";
@@ -10,6 +9,7 @@ import { useCursor } from "../../hooks/useCursor";
 import { compactId } from "../../lib/display";
 import { GraphCanvas } from "./GraphCanvas";
 import { RelationshipList } from "./RelationshipList";
+import { SubjectInspector } from "./SubjectInspector";
 
 const PAGE_SIZE = 200;
 
@@ -145,7 +145,7 @@ export function GraphView() {
                 ))}
               </ul>
             </section>
-            <NodeInspector node={selected} />
+            <SubjectInspector node={selected} />
           </div>
 
           <RelationshipList
@@ -170,43 +170,5 @@ export function GraphView() {
         </>
       ) : null}
     </div>
-  );
-}
-
-function NodeInspector({ node }: { readonly node: EntityRecord | null }) {
-  return (
-    <aside className="panel inspector" aria-labelledby="node-inspector-title">
-      <div className="panel__header">
-        <h2 id="node-inspector-title">Focused entity</h2>
-      </div>
-      {node === null ? (
-        <p className="muted-copy">Select a node to load its bounded one-hop neighborhood.</p>
-      ) : (
-        <dl className="definition-list">
-          <div>
-            <dt>Label</dt>
-            <dd>{node.label}</dd>
-          </div>
-          <div>
-            <dt>Kind</dt>
-            <dd>
-              <Badge>{node.kind}</Badge>
-            </dd>
-          </div>
-          <div>
-            <dt>Canonical key</dt>
-            <dd>
-              <code>{node.key}</code>
-            </dd>
-          </div>
-          <div>
-            <dt>Entity ID</dt>
-            <dd>
-              <code>{node.id}</code>
-            </dd>
-          </div>
-        </dl>
-      )}
-    </aside>
   );
 }

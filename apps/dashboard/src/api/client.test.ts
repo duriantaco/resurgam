@@ -36,6 +36,31 @@ describe("dashboard API client", () => {
     });
   });
 
+  it("loads a bounded dossier for an encoded entity identifier", async () => {
+    const request = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ schema_version: "resurgam.dashboard.subject-dossier.v1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const client = createApiClient({
+      token: TOKEN,
+      caseSlug: "surface-review",
+      fetchImplementation: request as typeof fetch,
+    });
+
+    await client.getSubjectDossier("entity_test/value");
+
+    expect(request).toHaveBeenCalledOnce();
+    const [url, options] = request.mock.calls[0] ?? [];
+    expect(url).toBe("/api/v1/cases/surface-review/entities/entity_test%2Fvalue/dossier");
+    expect(options).toMatchObject({
+      method: "GET",
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+  });
+
   it("surfaces the bounded JSON error contract", async () => {
     const request = vi.fn(
       async () =>
