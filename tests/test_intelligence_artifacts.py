@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import plistlib
 import stat
@@ -9,7 +10,9 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
+from resurgam.intelligence import artifacts as artifact_module
 from resurgam.intelligence.artifacts import ArtifactStore, inspect_artifact
 
 
@@ -95,7 +98,13 @@ class IntelligenceArtifactTests(unittest.TestCase):
             ipa_result.properties["bundle_metadata"]["CFBundleIdentifier"],
             "dev.example.demo",
         )
-        self.assertEqual(inspect_artifact(oci).format, "oci_image_archive")
+        oci_result = inspect_artifact(oci)
+        self.assertEqual(oci_result.format, "zip")
+        self.assertEqual(
+            oci_result.properties["archive_layout_candidate"],
+            "oci",
+        )
+        self.assertFalse(oci_result.properties["specialized_analysis_supported"])
 
     def test_wheel_core_metadata_and_dependencies_are_identified(self) -> None:
         wheel = self.root / "demo-1.2.3-py3-none-any.whl"
@@ -140,7 +149,7 @@ class IntelligenceArtifactTests(unittest.TestCase):
 
     def test_real_oci_and_docker_tar_archives_are_identified(self) -> None:
         oci = self.root / "oci-image.tar"
-        with tarfile.open(oci, "w") as archive:
+        with tarfile.open(oci, "w", format=tarfile.USTAR_FORMAT) as archive:
             for name, content in {
                 "oci-layout": b'{"imageLayoutVersion":"1.0.0"}',
                 "index.json": b"{}",
@@ -150,7 +159,7 @@ class IntelligenceArtifactTests(unittest.TestCase):
                 source.write_bytes(content)
                 archive.add(source, arcname=name)
         docker = self.root / "docker-image.tar"
-        with tarfile.open(docker, "w") as archive:
+        with tarfile.open(docker, "w", format=tarfile.USTAR_FORMAT) as archive:
             for name, content in {
                 "manifest.json": b"[]",
                 "abc/layer.tar": b"layer",
@@ -161,6 +170,98 @@ class IntelligenceArtifactTests(unittest.TestCase):
 
         self.assertEqual(inspect_artifact(oci).format, "oci_image_archive")
         self.assertEqual(inspect_artifact(docker).format, "docker_image_archive")
+
+    def test_zip_preflight_rejects_forged_eocd_count_before_infolist(self) -> None:
+        archive_path = self.root / "forged-count.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr("only.txt", b"one")
+        payload = bytearray(archive_path.read_bytes())
+        eocd_offset = payload.rfind(b"PK\x05\x06")
+        self.assertGreaterEqual(eocd_offset, 0)
+        payload[eocd_offset + 8 : eocd_offset + 12] = b"\x00\x00\x00\x00"
+        archive_path.write_bytes(payload)
+
+        with mock.patch.object(
+            zipfile.ZipFile,
+            "infolist",
+            side_effect=AssertionError("infolist must not run"),
+        ):
+            result = inspect_artifact(archive_path)
+
+        self.assertEqual(result.format, "zip")
+        self.assertTrue(result.properties["classification_incomplete"])
+        self.assertIn(
+            "entry count disagrees", result.properties["classification_reason"]
+        )
+
+    def test_zip_preflight_caps_central_directory_before_infolist(self) -> None:
+        archive_path = self.root / "large-directory.zip"
+        with zipfile.ZipFile(archive_path, "w") as archive:
+            archive.writestr(("n" * 256) + ".txt", b"one")
+
+        with (
+            mock.patch.object(artifact_module, "_MAX_ZIP_DIRECTORY_BYTES", 64),
+            mock.patch.object(
+                zipfile.ZipFile,
+                "infolist",
+                side_effect=AssertionError("infolist must not run"),
+            ),
+        ):
+            result = inspect_artifact(archive_path)
+
+        self.assertEqual(result.format, "zip")
+        self.assertTrue(result.properties["classification_incomplete"])
+        self.assertIn(
+            "central directory exceeds",
+            result.properties["classification_reason"],
+        )
+
+    def test_tar_preflight_rejects_pax_and_gnu_extension_metadata(self) -> None:
+        source = self.root / "manifest-source"
+        source.write_bytes(b"[]")
+        pax = self.root / "pax.tar"
+        with tarfile.open(
+            pax,
+            "w",
+            format=tarfile.PAX_FORMAT,
+            pax_headers={"comment": "x" * (1024 * 1024 + 1)},
+        ) as archive:
+            archive.add(source, arcname="manifest.json")
+        gnu = self.root / "gnu.tar"
+        with tarfile.open(gnu, "w", format=tarfile.GNU_FORMAT) as archive:
+            archive.add(source, arcname=("long/" * 30) + "manifest.json")
+
+        for archive_path in (pax, gnu):
+            with self.subTest(archive=archive_path.name):
+                result = inspect_artifact(archive_path)
+                self.assertEqual(result.format, "tar")
+                self.assertTrue(result.properties["classification_incomplete"])
+                self.assertIn(
+                    "PAX/GNU extension metadata",
+                    result.properties["classification_reason"],
+                )
+
+    def test_tar_preflight_rejects_a_member_beyond_the_file_boundary(self) -> None:
+        archive_path = self.root / "truncated.tar"
+        payload = io.BytesIO()
+        with tarfile.open(
+            fileobj=payload,
+            mode="w",
+            format=tarfile.USTAR_FORMAT,
+        ) as archive:
+            member = tarfile.TarInfo("manifest.json")
+            member.size = 100
+            archive.addfile(member, io.BytesIO(b"x" * 100))
+        archive_path.write_bytes(payload.getvalue()[: 512 + 50])
+
+        result = inspect_artifact(archive_path)
+
+        self.assertEqual(result.format, "tar")
+        self.assertTrue(result.properties["classification_incomplete"])
+        self.assertIn(
+            "exceeds the artifact boundary",
+            result.properties["classification_reason"],
+        )
 
     def test_corrupt_existing_object_is_detected(self) -> None:
         source = self.root / "sample.txt"

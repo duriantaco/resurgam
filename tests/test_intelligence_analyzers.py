@@ -6,11 +6,14 @@ import unittest
 from resurgam._json import stable_digest
 from resurgam.intelligence.analyzers import (
     ARTIFACT_DECOMPOSE,
+    ARTIFACT_DEPENDENCY_INVENTORY,
     ARTIFACT_IDENTIFY,
+    ARTIFACT_MANIFEST_INVENTORY,
     ARTIFACT_STATIC_INVENTORY,
     ARTIFACT_STRINGS,
     CURRENT_ARTIFACT_FORMATS,
     DECOMPOSABLE_ARCHIVE_FORMATS,
+    ECOSYSTEM_MANIFEST_FORMATS,
     NATIVE_DECOMPILE,
     AnalysisLimits,
     AnalysisPlan,
@@ -172,6 +175,37 @@ class AnalyzerRecordTests(unittest.TestCase):
 
 
 class AnalyzerRegistryTests(unittest.TestCase):
+    def test_ecosystem_manifest_route_is_explicit_and_network_free(self) -> None:
+        registry = build_builtin_registry()
+        for artifact_format in ECOSYSTEM_MANIFEST_FORMATS:
+            with self.subTest(artifact_format=artifact_format):
+                plan = registry.plan(
+                    AnalysisRequest(
+                        artifact_sha256=DIGEST,
+                        artifact_format=artifact_format,
+                        requested_capabilities=(
+                            ARTIFACT_MANIFEST_INVENTORY,
+                            ARTIFACT_DEPENDENCY_INVENTORY,
+                        ),
+                    )
+                )
+                self.assertEqual(plan.status, "ready")
+                self.assertEqual(
+                    plan.selected_analyzer,
+                    "resurgam.ecosystem-manifest",
+                )
+                selected = next(
+                    item
+                    for item in plan.candidates
+                    if item.name == "resurgam.ecosystem-manifest"
+                )
+                self.assertEqual(selected.execution_kind, "in-process")
+                self.assertFalse(selected.network_required)
+                self.assertEqual(
+                    selected.output_schema_version,
+                    "resurgam.ecosystem-inventory.v1",
+                )
+
     def test_plan_requires_one_analyzer_to_match_exact_format_and_capabilities(
         self,
     ) -> None:

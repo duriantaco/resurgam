@@ -50,7 +50,10 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
 
     analyse = commands.add_parser(
         "analyse",
-        help="Run static inventory and optional Ghidra enrichment.",
+        help=(
+            "Run routed static, package, container, or mobile analysis, with "
+            "optional Ghidra enrichment."
+        ),
     )
     analyse.add_argument(
         "reference",
@@ -201,6 +204,83 @@ def run(args: argparse.Namespace) -> int:
     elif args.artifact_command == "analyse":
         print(f"Analysis:    {result['analysis']['id']}")
         print(f"Artifacts:   {result['analysis']['properties']['output_path']}")
+        ecosystem = result.get("ecosystem", {})
+        if ecosystem.get("selected"):
+            counts = ecosystem.get("counts", {})
+            print(f"Manifests:   {counts.get('manifests_emitted', 0)}")
+            print(f"Dependencies: {counts.get('dependency_declarations', 0)}")
+            packages = ecosystem.get("packages", ())
+            if packages:
+                rendered_packages = ", ".join(
+                    f"{item['canonical_name']}@{item.get('version') or '?'}"
+                    for item in packages[:5]
+                )
+                print(f"Packages:    {rendered_packages}")
+            technologies = ecosystem.get("technologies", ())
+            if technologies:
+                rendered_technologies = ", ".join(
+                    str(item["technology"]) for item in technologies[:8]
+                )
+                print(f"Technologies: {rendered_technologies}")
+        container = result.get("container", {})
+        if container.get("selected"):
+            counts = container.get("counts", {})
+            print(f"Container:   {container.get('status', 'unknown')}")
+            print(f"Images:      {counts.get('images', 0)}")
+            print(f"Layers:      {counts.get('layers', 0)}")
+            images = container.get("images", ())
+            if images:
+                first_image = images[0]
+                references = first_image.get("references", ())
+                platform = first_image.get("platform", {})
+                print(
+                    "Image:       "
+                    + str(
+                        references[0]
+                        if references
+                        else first_image.get("image_digest") or "unlabelled"
+                    )
+                )
+                print(
+                    "Platform:    "
+                    + (
+                        "/".join(
+                            str(value)
+                            for value in (
+                                platform.get("os"),
+                                platform.get("architecture"),
+                                platform.get("variant"),
+                            )
+                            if value
+                        )
+                        or "unknown"
+                    )
+                )
+        mobile = result.get("mobile", {})
+        if mobile.get("selected"):
+            counts = mobile.get("counts", {})
+            application = mobile.get("application", {})
+            print(
+                "Mobile:      "
+                f"{mobile.get('platform', 'unknown')}/"
+                f"{mobile.get('packaging', 'unknown')} "
+                f"({mobile.get('status', 'unknown')})"
+            )
+            print(
+                "Application: "
+                + str(
+                    application.get("bundle_id")
+                    or application.get("display_name")
+                    or application.get("name")
+                    or "not recovered"
+                )
+            )
+            print(
+                "Components:  "
+                f"{counts.get('frameworks', 0)} frameworks, "
+                f"{counts.get('native_libraries', 0)} native libraries, "
+                f"{counts.get('dex_files', 0)} DEX files"
+            )
         ghidra = result["ghidra"]
         if ghidra["available"]:
             ghidra_status = str(ghidra.get("status", "available"))

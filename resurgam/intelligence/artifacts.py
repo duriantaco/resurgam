@@ -6,7 +6,7 @@ import hashlib
 import os
 import plistlib
 import stat
-import tarfile
+import struct
 import tempfile
 import zipfile
 from dataclasses import dataclass, field
@@ -39,7 +39,10 @@ _MACHO_CPUS = {
 }
 _MAX_HEADER_BYTES = 1024 * 1024
 _MAX_ZIP_ENTRIES = 100_000
+_MAX_ZIP_DIRECTORY_BYTES = 32 * 1024 * 1024
 _MAX_ZIP_METADATA_BYTES = 1024 * 1024
+_TAR_BLOCK_BYTES = 512
+_TAR_EXTENSION_TYPES = {b"g", b"x", b"K", b"L"}
 
 
 @dataclass(frozen=True)
@@ -592,18 +595,23 @@ def _identify_zip(
     lowered_name: str,
 ) -> tuple[str, str, str | None, dict[str, Any]]:
     try:
+        declared_entries, _directory_bytes = _zip_directory_preflight(path)
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
-            if len(infos) > _MAX_ZIP_ENTRIES:
-                return (
-                    "zip",
-                    "application/zip",
-                    None,
-                    {"entry_count": len(infos), "classification_incomplete": True},
-                )
+            if len(infos) != declared_entries:
+                raise ValueError("ZIP entry count changed after preflight")
             names = {info.filename for info in infos}
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile):
-        return ("zip", "application/zip", None, {"classification_incomplete": True})
+    except (OSError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile) as error:
+        return (
+            "zip",
+            "application/zip",
+            None,
+            {
+                "classification_incomplete": True,
+                "inspection": "structural",
+                "classification_reason": str(error),
+            },
+        )
 
     properties: dict[str, Any] = {"entry_count": len(names)}
     if "AndroidManifest.xml" in names and any(
@@ -708,17 +716,33 @@ def _identify_zip(
         name.startswith("blobs/sha256/") for name in names
     ):
         return (
-            "oci_image_archive",
+            "zip",
             "application/zip",
             None,
-            {**properties, "archive_layout": "oci"},
+            {
+                **properties,
+                "archive_layout_candidate": "oci",
+                "specialized_analysis_supported": False,
+                "classification_reason": (
+                    "container metadata analysis currently requires an "
+                    "uncompressed TAR carrier"
+                ),
+            },
         )
     if "manifest.json" in names and any(name.endswith("/layer.tar") for name in names):
         return (
-            "docker_image_archive",
+            "zip",
             "application/zip",
             None,
-            {**properties, "archive_layout": "docker"},
+            {
+                **properties,
+                "archive_layout_candidate": "docker",
+                "specialized_analysis_supported": False,
+                "classification_reason": (
+                    "container metadata analysis currently requires an "
+                    "uncompressed TAR carrier"
+                ),
+            },
         )
     if lowered_name.endswith(".whl") or any(
         name.endswith(".dist-info/WHEEL") for name in names
@@ -759,6 +783,119 @@ def _identify_zip(
             },
         )
     return ("zip", "application/zip", None, properties)
+
+
+def _zip_directory_preflight(path: Path) -> tuple[int, int]:
+    """Validate and count central records before ``zipfile`` allocates them."""
+
+    size = path.stat().st_size
+    tail_size = min(size, 65_557)
+    with path.open("rb") as stream:
+        stream.seek(size - tail_size)
+        tail = stream.read(tail_size)
+
+    offset = len(tail)
+    while True:
+        offset = tail.rfind(b"PK\x05\x06", 0, offset)
+        if offset < 0:
+            raise ValueError("ZIP end-of-central-directory record is missing")
+        if offset + 22 <= len(tail):
+            comment_bytes = int.from_bytes(tail[offset + 20 : offset + 22], "little")
+            if offset + 22 + comment_bytes == len(tail):
+                break
+
+    (
+        _signature,
+        disk_number,
+        directory_disk,
+        entries_on_disk,
+        total_entries,
+        directory_bytes,
+        directory_offset,
+        _comment_bytes,
+    ) = struct.unpack_from("<4s4H2LH", tail, offset)
+    if disk_number != 0 or directory_disk != 0 or entries_on_disk != total_entries:
+        raise ValueError("multi-disk ZIP archives are unsupported")
+    if (
+        total_entries == 0xFFFF
+        or directory_bytes == 0xFFFFFFFF
+        or directory_offset == 0xFFFFFFFF
+    ):
+        raise ValueError("ZIP64 central-directory metadata is unsupported")
+    if directory_bytes > _MAX_ZIP_DIRECTORY_BYTES:
+        raise ValueError(
+            "ZIP central directory exceeds the structural inspection byte limit"
+        )
+
+    eocd_offset = size - tail_size + offset
+    prefix_bytes = eocd_offset - (directory_offset + directory_bytes)
+    if prefix_bytes < 0:
+        raise ValueError("ZIP central-directory offset is inconsistent")
+    actual_directory_offset = directory_offset + prefix_bytes
+    if actual_directory_offset + directory_bytes != eocd_offset:
+        raise ValueError("ZIP central-directory boundary is inconsistent")
+
+    counted_entries = _count_zip_central_records(
+        path,
+        directory_offset=actual_directory_offset,
+        directory_bytes=directory_bytes,
+    )
+    if counted_entries != total_entries:
+        raise ValueError("ZIP EOCD entry count disagrees with the central directory")
+    if total_entries > _MAX_ZIP_ENTRIES:
+        raise ValueError("ZIP entry count exceeds the structural inspection limit")
+    return total_entries, directory_bytes
+
+
+def _count_zip_central_records(
+    path: Path,
+    *,
+    directory_offset: int,
+    directory_bytes: int,
+) -> int:
+    consumed = 0
+    entries = 0
+    with path.open("rb") as stream:
+        stream.seek(directory_offset)
+        while consumed < directory_bytes:
+            remaining = directory_bytes - consumed
+            signature = stream.read(4)
+            if len(signature) != 4:
+                raise ValueError("ZIP central directory is truncated")
+            if signature == b"PK\x01\x02":
+                fixed = stream.read(42)
+                if len(fixed) != 42:
+                    raise ValueError("ZIP central-directory entry is truncated")
+                name_bytes, extra_bytes, comment_bytes = struct.unpack_from(
+                    "<3H",
+                    fixed,
+                    24,
+                )
+                record_bytes = 46 + name_bytes + extra_bytes + comment_bytes
+                if record_bytes > remaining:
+                    raise ValueError("ZIP central-directory entry exceeds its boundary")
+                stream.seek(record_bytes - 46, os.SEEK_CUR)
+                consumed += record_bytes
+                entries += 1
+                if entries > _MAX_ZIP_ENTRIES:
+                    raise ValueError(
+                        "ZIP central-directory record count exceeds the "
+                        "structural inspection limit"
+                    )
+                continue
+            if signature == b"PK\x05\x05":
+                length_bytes = stream.read(2)
+                if len(length_bytes) != 2:
+                    raise ValueError("ZIP digital signature is truncated")
+                payload_bytes = int.from_bytes(length_bytes, "little")
+                record_bytes = 6 + payload_bytes
+                if record_bytes != remaining:
+                    raise ValueError("ZIP digital signature has an invalid boundary")
+                stream.seek(payload_bytes, os.SEEK_CUR)
+                consumed += record_bytes
+                continue
+            raise ValueError("ZIP central directory contains an invalid record")
+    return entries
 
 
 def _archive_abis(names: list[str], *, prefix: str) -> list[str]:
@@ -895,25 +1032,22 @@ def _simple_metadata_value(value: Any) -> Any:
 def _identify_tar(
     path: Path,
 ) -> tuple[str, str, str | None, dict[str, Any]]:
-    names: set[str] = set()
-    incomplete = False
     try:
-        with tarfile.open(path, mode="r:") as archive:
-            for index, member in enumerate(archive):
-                if index >= _MAX_ZIP_ENTRIES:
-                    incomplete = True
-                    break
-                names.add(member.name.removeprefix("./"))
-    except (OSError, tarfile.TarError):
+        names = _tar_names_preflight(path)
+    except (OSError, ValueError) as error:
         return (
             "tar",
             "application/x-tar",
             None,
-            {"classification_incomplete": True},
+            {
+                "classification_incomplete": True,
+                "inspection": "structural",
+                "classification_reason": str(error),
+            },
         )
     properties: dict[str, Any] = {
         "entry_count": len(names),
-        "classification_incomplete": incomplete,
+        "classification_incomplete": False,
     }
     if (
         "oci-layout" in names
@@ -934,6 +1068,78 @@ def _identify_tar(
             properties,
         )
     return ("tar", "application/x-tar", None, properties)
+
+
+def _tar_names_preflight(path: Path) -> set[str]:
+    """Read fixed TAR headers without interpreting PAX or GNU extensions."""
+
+    artifact_bytes = path.stat().st_size
+    names: set[str] = set()
+    entries = 0
+    offset = 0
+    with path.open("rb") as stream:
+        while offset < artifact_bytes:
+            if artifact_bytes - offset < _TAR_BLOCK_BYTES:
+                raise ValueError("TAR archive ends with a partial header block")
+            stream.seek(offset)
+            header = stream.read(_TAR_BLOCK_BYTES)
+            if len(header) != _TAR_BLOCK_BYTES:
+                raise ValueError("TAR header is truncated")
+            if not any(header):
+                return names
+            if not _tar_checksum_is_valid(header):
+                raise ValueError("TAR header checksum is invalid")
+
+            member_bytes = _parse_tar_octal(header[124:136], field="size")
+            padded_member_bytes = (
+                (member_bytes + _TAR_BLOCK_BYTES - 1) // _TAR_BLOCK_BYTES
+            ) * _TAR_BLOCK_BYTES
+            next_offset = offset + _TAR_BLOCK_BYTES + padded_member_bytes
+            if next_offset > artifact_bytes:
+                raise ValueError("TAR member exceeds the artifact boundary")
+
+            type_flag = header[156:157]
+            if type_flag in _TAR_EXTENSION_TYPES:
+                raise ValueError(
+                    "TAR PAX/GNU extension metadata is not structurally inspected"
+                )
+
+            entries += 1
+            if entries > _MAX_ZIP_ENTRIES:
+                raise ValueError(
+                    "TAR entry count exceeds the structural inspection limit"
+                )
+            name = _decode_tar_text(header[0:100])
+            prefix = _decode_tar_text(header[345:500])
+            if prefix:
+                name = f"{prefix}/{name}" if name else prefix
+            names.add(name.removeprefix("./"))
+            offset = next_offset
+    return names
+
+
+def _tar_checksum_is_valid(header: bytes) -> bool:
+    try:
+        expected = _parse_tar_octal(header[148:156], field="checksum")
+    except ValueError:
+        return False
+    observed = sum(header[:148]) + (ord(" ") * 8) + sum(header[156:])
+    return observed == expected
+
+
+def _parse_tar_octal(value: bytes, *, field: str) -> int:
+    if value and value[0] & 0x80:
+        raise ValueError(f"TAR base-256 {field} fields are unsupported")
+    cleaned = value.rstrip(b"\x00 ").lstrip(b" ")
+    if not cleaned:
+        return 0
+    if any(character not in b"01234567" for character in cleaned):
+        raise ValueError(f"TAR {field} field is malformed")
+    return int(cleaned, 8)
+
+
+def _decode_tar_text(value: bytes) -> str:
+    return value.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
 
 
 def _open_stable_source(path: Path) -> tuple[Path, int]:
@@ -1039,11 +1245,7 @@ def _hash_regular_file(
     *,
     max_bytes: int | None = None,
 ) -> tuple[str, int, os.stat_result]:
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     try:

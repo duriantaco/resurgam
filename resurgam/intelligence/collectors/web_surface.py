@@ -24,6 +24,8 @@ from resurgam.intelligence.collectors.http import (
 )
 from resurgam.intelligence.identifiers import normalize_domain
 from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.technology_identity import canonical_technology_entity
+from resurgam.intelligence.web_exposure import inventory_html_exposure
 
 
 _DEFAULT_TIMEOUT_SECONDS = 10.0
@@ -34,12 +36,22 @@ _MAX_EVIDENCE_TEXT = 256
 _CERTIFICATE_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 _SELECTED_HEADERS = (
+    "alt-svc",
     "cache-control",
     "content-language",
     "content-length",
+    "content-security-policy",
     "content-type",
+    "cross-origin-embedder-policy",
+    "cross-origin-opener-policy",
+    "cross-origin-resource-policy",
+    "permissions-policy",
+    "referrer-policy",
     "server",
     "strict-transport-security",
+    "via",
+    "x-content-type-options",
+    "x-frame-options",
     "x-powered-by",
 )
 _SIGNAL_HEADERS = (
@@ -93,6 +105,7 @@ class _TechnologySignal:
     label: str
     category: str
     confidence: str
+    rule_id: str
     indicators: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
@@ -100,6 +113,8 @@ class _TechnologySignal:
             "technology": self.label,
             "category": self.category,
             "confidence": self.confidence,
+            "assertion": "indicated",
+            "rule_id": self.rule_id,
             "indicators": list(self.indicators),
         }
 
@@ -109,7 +124,7 @@ class WebSurfaceCollector:
 
     metadata = CollectorMetadata(
         name="web-surface",
-        version="1",
+        version="2",
         seed_kinds=("domain",),
         mode="passive",
         network_required=True,
@@ -172,20 +187,40 @@ class WebSurfaceCollector:
         present_signal_headers = tuple(
             name for name in _SIGNAL_HEADERS if name in response.headers
         )
-        signals = _detect_technologies(response)
+        html = inventory_html_exposure(
+            response.body,
+            document_url=response.url,
+            content_type=response.headers.get("content-type"),
+        )
+        signals = _detect_technologies(response, html)
         evidence_document = {
-            "schema_version": "resurgam.web-surface.v1",
+            "schema_version": "resurgam.web-surface.v2",
             "domain": domain,
             "request_url": endpoint,
+            "final_url": response.url,
+            "contact": "direct-target",
             "resolved_addresses": list(addresses),
+            "resolution": {
+                "method": "system-getaddrinfo",
+                "ttl_available": False,
+                "cname_chain_available": False,
+            },
             "http": {
                 "status": response.status,
                 "body_bytes": len(response.body),
                 "body_sha256": response.sha256,
+                "body_complete": True,
+                "header_names": sorted(response.headers),
                 "selected_headers": selected_headers,
                 "signal_header_presence": list(present_signal_headers),
+                "redirect_chain_available": False,
             },
-            "tls": certificate.to_dict(),
+            "tls": {
+                **certificate.to_dict(),
+                "probe_scope": "separate-verified-probe",
+                "http_connection_binding": False,
+            },
+            "html": html,
             "technology_signals": [signal.to_dict() for signal in signals],
         }
         raw_payload = (canonical_json(evidence_document) + "\n").encode("utf-8")
@@ -211,6 +246,8 @@ class WebSurfaceCollector:
                 "content_type": selected_headers.get("content-type"),
                 "response_body_bytes": len(response.body),
                 "response_body_sha256": response.sha256,
+                "final_url": response.url,
+                "contact": "direct-target",
             },
         )
         certificate_entity = Entity(
@@ -226,19 +263,44 @@ class WebSurfaceCollector:
                 "not_after": certificate.not_after,
             },
         )
-        technology_entities = tuple(
+        address_entities = tuple(
             Entity(
-                kind="technology",
-                key=signal.key,
-                label=signal.label,
+                kind="ip",
+                key=address,
+                label=address,
                 properties={
-                    "category": signal.category,
-                    "identification": "direct-public-signal",
+                    "version": ipaddress.ip_address(address).version,
+                    "public": True,
                 },
             )
+            for address in addresses
+        )
+        resource_entities = tuple(
+            _web_resource_entity(resource)
+            for resource in html["resources"]
+        )
+        origin_entities = tuple(
+            Entity(
+                kind="web-origin",
+                key=str(origin),
+                label=str(origin),
+                properties={"fetched": False},
+            )
+            for origin in html["referenced_origins"]
+            if origin != html["document_url"]["origin"]
+        )
+        technology_entities = tuple(
+            canonical_technology_entity(signal.key)
             for signal in signals
         )
-        entities = (service, certificate_entity, *technology_entities)
+        entities = (
+            service,
+            certificate_entity,
+            *address_entities,
+            *resource_entities,
+            *origin_entities,
+            *technology_entities,
+        )
         relationships = [
             Relationship(
                 source_id=domain_entity.id,
@@ -255,11 +317,49 @@ class WebSurfaceCollector:
         ]
         relationships.extend(
             Relationship(
+                source_id=domain_entity.id,
+                predicate="resolves-to",
+                target_id=address.id,
+                properties={},
+            )
+            for address in address_entities
+        )
+        relationships.extend(
+            Relationship(
+                source_id=service.id,
+                predicate="references-resource",
+                target_id=resource_entity.id,
+                properties={
+                    "fetched": False,
+                    "kind": resource["kind"],
+                    "same_origin": resource["same_origin"],
+                },
+            )
+            for resource, resource_entity in zip(
+                html["resources"],
+                resource_entities,
+                strict=True,
+            )
+        )
+        relationships.extend(
+            Relationship(
+                source_id=service.id,
+                predicate="references-origin",
+                target_id=origin.id,
+                properties={"fetched": False},
+            )
+            for origin in origin_entities
+        )
+        relationships.extend(
+            Relationship(
                 source_id=service.id,
                 predicate="indicates-technology",
                 target_id=technology.id,
                 properties={
+                    "basis": "direct-public-signal",
+                    "category": signal.category,
                     "confidence": signal.confidence,
+                    "rule_id": signal.rule_id,
                     "signals": signal.indicators,
                 },
             )
@@ -278,7 +378,11 @@ class WebSurfaceCollector:
                 "response_body_sha256": response.sha256,
                 "tls_leaf_sha256": certificate.leaf_sha256,
                 "technology_signal_count": len(signals),
+                "referenced_resource_count": len(html["resources"]),
+                "referenced_origin_count": len(html["referenced_origins"]),
+                "html_status": html["status"],
                 "scope": "https-root-only",
+                "contact": "direct-target",
             },
         )
         return CollectionBatch(
@@ -477,15 +581,27 @@ def _select_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return selected
 
 
-def _detect_technologies(response: HTTPResponse) -> tuple[_TechnologySignal, ...]:
+def _detect_technologies(
+    response: HTTPResponse,
+    html: Mapping[str, object],
+) -> tuple[_TechnologySignal, ...]:
     headers = response.headers
     server = headers.get("server", "").lower()
     powered_by = headers.get("x-powered-by", "").lower()
-    content_type = headers.get("content-type", "").lower()
-    inspect_body = not content_type or any(
-        marker in content_type for marker in ("text/html", "application/xhtml+xml")
+    resources = tuple(
+        item for item in html.get("resources", ()) if isinstance(item, Mapping)
     )
-    body = response.body.decode("utf-8", errors="ignore").lower() if inspect_body else ""
+    resource_paths = tuple(
+        str(url.get("path", "")).casefold()
+        for item in resources
+        if isinstance((url := item.get("url")), Mapping)
+    )
+    generators = tuple(
+        str(value).casefold() for value in html.get("generators", ())
+    )
+    html_markers = {
+        str(value).casefold() for value in html.get("markers", ())
+    }
 
     detected: list[_TechnologySignal] = []
     vercel_indicators: list[str] = []
@@ -502,6 +618,7 @@ def _detect_technologies(response: HTTPResponse) -> tuple[_TechnologySignal, ...
                 label="Vercel",
                 category="hosting-platform",
                 confidence="high",
+                rule_id="web-tech.vercel.v1",
                 indicators=tuple(vercel_indicators),
             )
         )
@@ -515,15 +632,12 @@ def _detect_technologies(response: HTTPResponse) -> tuple[_TechnologySignal, ...
         if header in headers:
             next_indicators.append(f"header:{header}-present")
             strong_next_signal = True
-    body_markers = (
-        ("/_next/static/", "body:/_next/static/"),
-        ('id="__next"', "body:id=__next"),
-        ("id='__next'", "body:id=__next"),
-        ("__next_data__", "body:__next_data__"),
-    )
-    for marker, indicator in body_markers:
-        if marker in body and indicator not in next_indicators:
-            next_indicators.append(indicator)
+    if any(path.startswith("/_next/static/") for path in resource_paths):
+        next_indicators.append("html-resource:path-prefix=/_next/static/")
+    if "element-id:__next" in html_markers:
+        next_indicators.append("html-marker:element-id=__next")
+    if "script-id:__next_data__" in html_markers:
+        next_indicators.append("html-marker:script-id=__next_data__")
     if next_indicators:
         detected.append(
             _TechnologySignal(
@@ -531,10 +645,90 @@ def _detect_technologies(response: HTTPResponse) -> tuple[_TechnologySignal, ...
                 label="Next.js",
                 category="web-framework",
                 confidence="high" if strong_next_signal else "medium",
+                rule_id="web-tech.nextjs.v1",
                 indicators=tuple(next_indicators),
             )
         )
+
+    inferred_html_rules = (
+        (
+            "wordpress",
+            "WordPress",
+            "content-management-system",
+            any("wordpress" in value for value in generators)
+            or any(path.startswith("/wp-content/") for path in resource_paths),
+            "web-tech.wordpress.v1",
+            "html:generator-or-wp-content-resource",
+        ),
+        (
+            "nuxt",
+            "Nuxt",
+            "web-framework",
+            any(path.startswith("/_nuxt/") for path in resource_paths),
+            "web-tech.nuxt.v1",
+            "html-resource:path-prefix=/_nuxt/",
+        ),
+        (
+            "vite",
+            "Vite",
+            "build-tool",
+            any(path == "/@vite/client" for path in resource_paths),
+            "web-tech.vite-dev.v1",
+            "html-resource:path=/@vite/client",
+        ),
+    )
+    for key, label, category, matched, rule_id, indicator in inferred_html_rules:
+        if matched:
+            detected.append(
+                _TechnologySignal(
+                    key=key,
+                    label=label,
+                    category=category,
+                    confidence="medium",
+                    rule_id=rule_id,
+                    indicators=(indicator,),
+                )
+            )
     return tuple(sorted(detected, key=lambda item: item.key))
+
+
+def _web_resource_entity(resource: Mapping[str, object]) -> Entity:
+    url = resource.get("url")
+    if not isinstance(url, Mapping):
+        raise ValueError("web resource URL must be an object")
+    origin = str(url.get("origin", ""))
+    path = str(url.get("path", ""))
+    query_sha256 = url.get("query_sha256")
+    query_suffix = (
+        f"?query-sha256={query_sha256}"
+        if isinstance(query_sha256, str) and query_sha256
+        else ""
+    )
+    kind = str(resource.get("kind", "resource"))
+    return Entity(
+        kind="web-resource",
+        key=f"{origin}{path}{query_suffix}",
+        label=f"{kind} {origin}{path}",
+        properties={
+            "resource_kind": kind,
+            "origin": origin,
+            "path": path,
+            "query_present": url.get("query_present") is True,
+            "query_sha256": query_sha256 if isinstance(query_sha256, str) else None,
+            "same_origin": resource.get("same_origin") is True,
+            "fetched": False,
+            "type": (
+                str(resource["type"])
+                if isinstance(resource.get("type"), str)
+                else None
+            ),
+            "integrity": (
+                str(resource["integrity"])
+                if isinstance(resource.get("integrity"), str)
+                else None
+            ),
+        },
+    )
 
 
 def _bounded_header_value(value: str) -> str:

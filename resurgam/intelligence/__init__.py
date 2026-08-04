@@ -24,6 +24,26 @@ from resurgam.intelligence.decomposition import (
     SkippedMember,
     decompose_artifact,
 )
+from resurgam.intelligence.container_images import (
+    CONTAINER_INVENTORY_SCHEMA,
+    CONTAINER_LIMITS_SCHEMA,
+    ContainerInventoryLimits,
+    ContainerInventoryResult,
+    analyse_container_archive,
+)
+from resurgam.intelligence.ecosystem_graph import (
+    ECOSYSTEM_GRAPH_SCHEMA,
+    EcosystemGraphResult,
+    normalise_ecosystem_graph,
+)
+from resurgam.intelligence.ecosystem_manifests import (
+    ECOSYSTEM_INVENTORY_SCHEMA,
+    ECOSYSTEM_LIMITS_SCHEMA,
+    EcosystemInventoryLimits,
+    EcosystemInventoryResult,
+    ManifestInput,
+    analyse_ecosystem_artifact,
+)
 from resurgam.intelligence.recursive_decomposition import (
     RECURSIVE_DECOMPOSITION_SCHEMA,
     RECURSIVE_EXPANSION_RATIO_LIMIT,
@@ -70,6 +90,19 @@ from resurgam.intelligence.native_graph import (
     NativeGraphSourceFile,
     normalise_native_graph,
 )
+from resurgam.intelligence.mobile_metadata import (
+    MOBILE_METADATA_LIMITS_SCHEMA,
+    MOBILE_METADATA_SCHEMA,
+    MobileMetadataLimits,
+    MobileMetadataResult,
+    analyse_mobile_artifact,
+)
+from resurgam.intelligence.specialized_graph import (
+    SPECIALIZED_GRAPH_SCHEMA,
+    SpecializedGraphResult,
+    normalise_container_graph,
+    normalise_mobile_graph,
+)
 
 __all__ = [
     "SCHEMA_NAME",
@@ -84,10 +117,20 @@ __all__ = [
     "CaseReconstructionPlan",
     "CaseReconstructionRequest",
     "CaseStore",
+    "CONTAINER_INVENTORY_SCHEMA",
+    "CONTAINER_LIMITS_SCHEMA",
+    "ContainerInventoryLimits",
+    "ContainerInventoryResult",
     "DecomposedChild",
     "DecompositionBudget",
     "DecompositionLimits",
     "DecompositionResult",
+    "ECOSYSTEM_GRAPH_SCHEMA",
+    "ECOSYSTEM_INVENTORY_SCHEMA",
+    "ECOSYSTEM_LIMITS_SCHEMA",
+    "EcosystemGraphResult",
+    "EcosystemInventoryLimits",
+    "EcosystemInventoryResult",
     "AgentProposal",
     "CaseAgent",
     "Entity",
@@ -97,6 +140,11 @@ __all__ = [
     "JSONValue",
     "Observation",
     "ObservationMode",
+    "ManifestInput",
+    "MOBILE_METADATA_LIMITS_SCHEMA",
+    "MOBILE_METADATA_SCHEMA",
+    "MobileMetadataLimits",
+    "MobileMetadataResult",
     "NATIVE_GRAPH_SCHEMA",
     "NativeGraphError",
     "NativeGraphLimits",
@@ -120,12 +168,20 @@ __all__ = [
     "ReconstructionRunnerPolicy",
     "ReconstructionSchemaInput",
     "SkippedMember",
+    "SPECIALIZED_GRAPH_SCHEMA",
+    "SpecializedGraphResult",
     "agent_names",
+    "analyse_ecosystem_artifact",
+    "analyse_container_archive",
+    "analyse_mobile_artifact",
     "build_agent",
     "decompose_artifact",
     "decompose_artifact_tree",
     "run_case_agent",
     "normalise_native_graph",
+    "normalise_ecosystem_graph",
+    "normalise_container_graph",
+    "normalise_mobile_graph",
     "plan_case_reconstruction",
     "read_reconstruction_schema",
     "safe_case_slug",

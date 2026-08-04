@@ -30,6 +30,8 @@ from resurgam.intelligence.collectors.web_surface import (
     WebSurfaceCollector,
 )
 from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.package_identity import canonical_package_entity
+from resurgam.intelligence.technology_identity import canonical_technology_entity
 
 
 FIXED_TIME = datetime(2026, 7, 31, 12, 30, tzinfo=timezone.utc)
@@ -381,17 +383,38 @@ class WebSurfaceCollectorTests(unittest.TestCase):
         )
         self.assertEqual(
             {entity.kind for entity in first.entities},
-            {"web-service", "tls-certificate", "technology"},
+            {
+                "ip",
+                "technology",
+                "tls-certificate",
+                "web-resource",
+                "web-service",
+            },
         )
         technologies = {
             entity.label: dict(entity.properties) for entity in first.entities
             if entity.kind == "technology"
         }
         self.assertEqual(set(technologies), {"Next.js", "Vercel"})
+        next_entity = next(
+            entity
+            for entity in first.entities
+            if entity.kind == "technology" and entity.label == "Next.js"
+        )
+        self.assertEqual(
+            next_entity.id,
+            canonical_technology_entity("Next.js").id,
+        )
         self.assertNotIn("version", technologies["Next.js"])
         self.assertEqual(
             {relationship.predicate for relationship in first.relationships},
-            {"exposes", "presents-certificate", "indicates-technology"},
+            {
+                "exposes",
+                "indicates-technology",
+                "presents-certificate",
+                "references-resource",
+                "resolves-to",
+            },
         )
         signal_relationships = [
             relationship
@@ -422,6 +445,16 @@ class WebSurfaceCollectorTests(unittest.TestCase):
             ["x-vercel-id"],
         )
         self.assertEqual(evidence["tls"]["leaf_sha256"], "b" * 64)
+        self.assertEqual(evidence["schema_version"], "resurgam.web-surface.v2")
+        self.assertEqual(evidence["final_url"], self.endpoint)
+        self.assertEqual(evidence["contact"], "direct-target")
+        self.assertEqual(evidence["tls"]["probe_scope"], "separate-verified-probe")
+        self.assertFalse(evidence["tls"]["http_connection_binding"])
+        self.assertEqual(
+            evidence["html"]["resources"][0]["url"]["path"],
+            "/_next/static/app.js",
+        )
+        self.assertFalse(evidence["html"]["resources"][0]["fetched"])
         rendered = first.raw_payload.decode("utf-8")
         self.assertNotIn("do-not-retain", rendered)
         self.assertNotIn("dynamic-request-id", rendered)
@@ -688,6 +721,14 @@ class OSVVulnerabilityCollectorTests(unittest.TestCase):
         self.assertEqual(
             {relationship.predicate for relationship in batch.relationships},
             {"affects", "aliases", "describes", "references"},
+        )
+        package = next(
+            entity for entity in batch.entities if entity.kind == "package"
+        )
+        self.assertEqual(package.key, "pkg:pypi/demo")
+        self.assertEqual(
+            package.id,
+            canonical_package_entity("PyPI", "demo").id,
         )
         vulnerability = next(
             entity

@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
+import json
+import plistlib
 import stat
+import tarfile
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -22,6 +27,7 @@ from resurgam.intelligence.operations import (
     ingest_case_artifact,
     list_case_artifacts,
     list_cases,
+    plan_case_artifact_analysis,
 )
 from resurgam.tooling import (
     NativeInventoryToolRun,
@@ -531,12 +537,12 @@ class IntelligenceOperationsTests(unittest.TestCase):
             analysis_payload = strict_json_loads(analysis_path.read_bytes())
             self.assertEqual(
                 analysis_payload["schema_version"],
-                "resurgam.artifact-analysis-run.v2",
+                "resurgam.artifact-analysis-run.v4",
             )
             stable_result = analysis_payload["result"]
             self.assertEqual(
                 stable_result["schema_version"],
-                "resurgam.artifact-analysis.v3",
+                "resurgam.artifact-analysis.v5",
             )
             self.assertEqual(stable_result["artifact"]["sha256"], digest)
             self.assertEqual(analysis_payload["result_sha256"], first["result_sha256"])
@@ -552,7 +558,7 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 0o400,
             )
             self.assertFalse(first["normalization"]["selected"])
-            self.assertEqual(len(first["tool_runs"]), 1)
+            self.assertEqual(len(first["tool_runs"]), 2)
             self.assertEqual(first["tool_runs"][0]["analyzer"], "resurgam.static")
             self.assertEqual(first["tool_runs"][0]["output_root"], "static")
             self.assertEqual(
@@ -563,6 +569,11 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 stable_result["output"]["sha256"],
                 first["output_sha256"],
             )
+            self.assertEqual(
+                first["tool_runs"][1]["analyzer"],
+                "resurgam.ecosystem-manifest",
+            )
+            self.assertFalse(first["ecosystem"]["applicable"])
 
             graph = case.export_graph()
             analysis_id = first["analysis"]["id"]
@@ -595,6 +606,351 @@ class IntelligenceOperationsTests(unittest.TestCase):
             self.assertEqual(counts["entities"], 2)
             self.assertEqual(counts["relationships"], 1)
             self.assertEqual(counts["observations"], 2)
+
+    def test_npm_archive_analysis_materialises_typed_ecosystem_graph(self) -> None:
+        source = self.workspace / "package.zip"
+        package_document = {
+            "name": "owned-frontend",
+            "version": "2.4.0",
+            "private": True,
+            "packageManager": "pnpm@10.14.0",
+            "engines": {"node": ">=22"},
+            "dependencies": {"next": "^15.4.0", "react": "^19.1.0"},
+            "devDependencies": {"typescript": "^5.8.0", "vitest": "^3.2.0"},
+            "scripts": {"build": "next build", "test": "vitest run"},
+            "bin": {"owned-check": "./bin/check.js"},
+        }
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "package/package.json",
+                json.dumps(package_document, sort_keys=True).encode("utf-8"),
+            )
+
+        with CaseStore.create(self.workspace, "Ecosystem Analysis") as case:
+            ingested = ingest_case_artifact(case, source, clock=fixed_clock)
+            digest = ingested["artifact"]["sha256"]
+            first = analyse_case_artifact(case, digest, clock=fixed_clock)
+            second = analyse_case_artifact(case, digest, clock=fixed_clock)
+
+            self.assertEqual(second, first)
+            ecosystem = first["ecosystem"]
+            self.assertTrue(ecosystem["selected"])
+            self.assertTrue(ecosystem["applicable"])
+            self.assertEqual(ecosystem["status"], "complete")
+            self.assertEqual(ecosystem["counts"]["packages"], 1)
+            self.assertEqual(
+                ecosystem["counts"]["dependency_declarations"],
+                4,
+            )
+            self.assertEqual(ecosystem["counts"]["scripts"], 2)
+            self.assertEqual(ecosystem["counts"]["entry_points"], 1)
+            self.assertEqual(
+                {item["technology"] for item in ecosystem["technologies"]},
+                {"Next.js", "React", "TypeScript", "Vitest", "pnpm"},
+            )
+
+            tool_run = next(
+                item
+                for item in first["tool_runs"]
+                if item["analyzer"] == "resurgam.ecosystem-manifest"
+            )
+            self.assertEqual(tool_run["output_root"], "ecosystem")
+            self.assertEqual(tool_run["receipt"]["status"], "complete")
+            self.assertFalse(tool_run["receipt"]["isolation"]["package_code_executed"])
+            self.assertEqual(
+                set(tool_run["receipt"]["analyzer"]["components"]),
+                {
+                    "ecosystem_graph.py",
+                    "ecosystem_manifests.py",
+                    "model.py",
+                    "package_identity.py",
+                    "strict_json.py",
+                    "technology_identity.py",
+                },
+            )
+            self.assertEqual(
+                tool_run["receipt"]["analyzer"]["implementation_schema_version"],
+                "resurgam.analyzer-implementation-bundle.v2",
+            )
+            self.assertIn(
+                "python_version",
+                tool_run["receipt"]["analyzer"]["runtime"],
+            )
+            output = case.root / first["analysis"]["properties"]["output_path"]
+            self.assertTrue(
+                (output / "ecosystem" / "manifest-inventory.json").is_file()
+            )
+            self.assertTrue((output / "receipts" / "ecosystem.json").is_file())
+            self.assertTrue(first["ecosystem_normalization"]["selected"])
+
+            graph = case.export_graph()
+            entity_kinds = {entity["kind"] for entity in graph["entities"]}
+            self.assertTrue(
+                {
+                    "package-manifest",
+                    "package",
+                    "package-script",
+                    "package-entry-point",
+                    "technology",
+                }.issubset(entity_kinds)
+            )
+            predicates = {
+                relationship["predicate"] for relationship in graph["relationships"]
+            }
+            self.assertTrue(
+                {
+                    "has-manifest",
+                    "declares-package",
+                    "declares-dependency",
+                    "depends-on",
+                    "declares-script",
+                    "declares-entry-point",
+                    "indicates-technology",
+                }.issubset(predicates)
+            )
+            ecosystem_entity_ids = set(first["ecosystem_normalization"]["entity_ids"])
+            linked_entity_ids = {
+                link["entity_id"]
+                for link in graph["evidence_links"]["entities"]
+                if link["evidence_id"] == first["observation_id"]
+            }
+            self.assertTrue(ecosystem_entity_ids.issubset(linked_entity_ids))
+
+    def test_container_archive_analysis_materialises_runtime_metadata(self) -> None:
+        config = json.dumps(
+            {
+                "architecture": "amd64",
+                "os": "linux",
+                "config": {
+                    "Entrypoint": ["python3", "-m", "demo"],
+                    "Env": ["API_TOKEN=must-not-leak", "PATH=/usr/bin"],
+                    "ExposedPorts": {"8000/tcp": {}},
+                },
+                "rootfs": {
+                    "type": "layers",
+                    "diff_ids": ["sha256:" + hashlib.sha256(b"layer").hexdigest()],
+                },
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        config_sha256 = hashlib.sha256(config).hexdigest()
+        manifest = json.dumps(
+            [
+                {
+                    "Config": f"{config_sha256}.json",
+                    "RepoTags": ["example/demo:1.0"],
+                    "Layers": ["layer/layer.tar"],
+                }
+            ],
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        archive_bytes = io.BytesIO()
+        with tarfile.open(fileobj=archive_bytes, mode="w") as archive:
+            for name, payload in (
+                ("manifest.json", manifest),
+                (f"{config_sha256}.json", config),
+                ("layer/layer.tar", b"layer"),
+            ):
+                member = tarfile.TarInfo(name)
+                member.size = len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+        source = self.workspace / "demo-image.tar"
+        source.write_bytes(archive_bytes.getvalue())
+
+        with CaseStore.create(self.workspace, "Container Analysis") as case:
+            ingested = ingest_case_artifact(case, source, clock=fixed_clock)
+            result = analyse_case_artifact(
+                case,
+                ingested["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+
+            self.assertEqual(ingested["artifact"]["format"], "tar")
+            self.assertEqual(
+                ingested["source_identification"]["format"],
+                "docker_image_archive",
+            )
+            self.assertTrue(result["container"]["selected"])
+            self.assertEqual(result["container"]["status"], "complete")
+            self.assertEqual(result["container"]["counts"]["images"], 1)
+            image = result["container"]["images"][0]
+            self.assertEqual(image["references"], ["example/demo:1.0"])
+            self.assertEqual(image["runtime"]["env_keys"], ["API_TOKEN", "PATH"])
+            self.assertNotIn("must-not-leak", canonical_json(result))
+            output = case.root / result["analysis"]["properties"]["output_path"]
+            self.assertTrue((output / "container" / "inventory.json").is_file())
+            self.assertTrue((output / "receipts" / "container.json").is_file())
+            self.assertIn(
+                "resurgam.container-metadata",
+                {item["analyzer"] for item in result["tool_runs"]},
+            )
+            self.assertTrue(result["container_normalization"]["selected"])
+            graph = case.export_graph()
+            self.assertTrue(
+                {"container-image", "container-layer"}.issubset(
+                    {item["kind"] for item in graph["entities"]}
+                )
+            )
+            self.assertTrue(
+                {"contains-image", "has-layer"}.issubset(
+                    {item["predicate"] for item in graph["relationships"]}
+                )
+            )
+            container_image = next(
+                item for item in graph["entities"] if item["kind"] == "container-image"
+            )
+            self.assertFalse(
+                container_image["properties"]["runtime_configuration"][
+                    "execution_observed"
+                ]
+            )
+            layer_edge = next(
+                item
+                for item in graph["relationships"]
+                if item["predicate"] == "has-layer"
+            )
+            self.assertFalse(layer_edge["properties"]["content_digest_verified"])
+            plan = plan_case_artifact_analysis(
+                case,
+                ingested["artifact"]["sha256"],
+                capabilities=("artifact.container-inventory",),
+            )
+            self.assertEqual(plan["plan"]["status"], "ready")
+            self.assertEqual(
+                plan["plan"]["selected_analyzer"],
+                "resurgam.container-metadata",
+            )
+
+    def test_ipa_analysis_materialises_application_and_structure_metadata(self) -> None:
+        info = plistlib.dumps(
+            {
+                "CFBundleIdentifier": "dev.example.demo",
+                "CFBundleDisplayName": "Demo",
+                "CFBundleShortVersionString": "2.1.0",
+                "CFBundleVersion": "42",
+                "MinimumOSVersion": "17.0",
+                "CFBundleExecutable": "DemoBin",
+                "NSCameraUsageDescription": "private prose must not leak",
+            },
+            sort_keys=True,
+        )
+        source = self.workspace / "Demo.ipa"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("Payload/Demo.app/Info.plist", info)
+            archive.writestr("Payload/Demo.app/DemoBin", b"not-a-mach-o")
+            archive.writestr(
+                "Payload/Demo.app/Frameworks/Telemetry.framework/Telemetry",
+                b"framework",
+            )
+
+        with CaseStore.create(self.workspace, "Mobile Analysis") as case:
+            ingested = ingest_case_artifact(case, source, clock=fixed_clock)
+            result = analyse_case_artifact(
+                case,
+                ingested["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+
+            self.assertEqual(ingested["artifact"]["format"], "zip")
+            self.assertEqual(
+                ingested["source_identification"]["format"],
+                "ios_ipa",
+            )
+            self.assertTrue(result["mobile"]["selected"])
+            self.assertEqual(result["mobile"]["status"], "complete")
+            application = result["mobile"]["application"]
+            self.assertEqual(application["bundle_id"], "dev.example.demo")
+            self.assertEqual(application["version"], "2.1.0")
+            self.assertEqual(
+                application["permissions"]["usage_description_keys"],
+                ["NSCameraUsageDescription"],
+            )
+            self.assertNotIn("private prose", canonical_json(result))
+            self.assertEqual(result["mobile"]["counts"]["frameworks"], 1)
+            output = case.root / result["analysis"]["properties"]["output_path"]
+            self.assertTrue((output / "mobile" / "metadata.json").is_file())
+            self.assertTrue((output / "receipts" / "mobile.json").is_file())
+            self.assertIn(
+                "resurgam.mobile-metadata",
+                {item["analyzer"] for item in result["tool_runs"]},
+            )
+            self.assertTrue(result["mobile_normalization"]["selected"])
+            graph = case.export_graph()
+            self.assertTrue(
+                {"mobile-application", "embedded-component"}.issubset(
+                    {item["kind"] for item in graph["entities"]}
+                )
+            )
+            self.assertTrue(
+                {"packages-application", "contains-component"}.issubset(
+                    {item["predicate"] for item in graph["relationships"]}
+                )
+            )
+            application_entity = next(
+                item
+                for item in graph["entities"]
+                if item["kind"] == "mobile-application"
+            )
+            self.assertFalse(application_entity["properties"]["runtime_observed"])
+            plan = plan_case_artifact_analysis(
+                case,
+                ingested["artifact"]["sha256"],
+                capabilities=("artifact.mobile-metadata",),
+            )
+            self.assertEqual(plan["plan"]["status"], "ready")
+            self.assertEqual(
+                plan["plan"]["selected_analyzer"],
+                "resurgam.mobile-metadata",
+            )
+
+    def test_direct_manifest_kind_is_bound_to_supplied_filename_evidence(self) -> None:
+        payload = b'{"name":"minimal-package","version":"1.0.0"}'
+        manifest_source = self.workspace / "package.json"
+        manifest_source.write_bytes(payload)
+
+        with CaseStore.create(self.workspace, "Direct Manifest Hint") as case:
+            ingested = ingest_case_artifact(case, manifest_source, clock=fixed_clock)
+            result = analyse_case_artifact(
+                case,
+                ingested["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+
+            self.assertTrue(result["ecosystem"]["applicable"])
+            self.assertEqual(
+                result["ecosystem"]["packages"][0]["canonical_name"],
+                "minimal-package",
+            )
+            ecosystem_run = next(
+                item
+                for item in result["tool_runs"]
+                if item["analyzer"] == "resurgam.ecosystem-manifest"
+            )
+            self.assertEqual(ecosystem_run["receipt"]["status"], "complete")
+            analysis_payload = strict_json_loads(
+                (case.root / result["raw_path"]).read_bytes()
+            )
+            direct_hint = analysis_payload["result"]["configuration"]["ecosystem"][
+                "direct_manifest_hint"
+            ]
+            self.assertEqual(direct_hint["kind"], "npm-package-json")
+            self.assertEqual(
+                direct_hint["sources"][0]["evidence_id"],
+                ingested["observation_id"],
+            )
+
+        generic_source = self.workspace / "profile.json"
+        generic_source.write_bytes(payload)
+        with CaseStore.create(self.workspace, "Generic Direct JSON") as case:
+            ingested = ingest_case_artifact(case, generic_source, clock=fixed_clock)
+            result = analyse_case_artifact(
+                case,
+                ingested["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            self.assertFalse(result["ecosystem"]["applicable"])
 
     def test_analysis_commit_failure_cleans_only_new_publications(self) -> None:
         source = self.workspace / "tiny-safe.sh"

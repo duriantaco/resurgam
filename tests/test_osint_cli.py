@@ -536,7 +536,9 @@ class OSINTCLITests(unittest.TestCase):
                 self.assertEqual(stdout, "")
                 self.assertIn("resurgam: error:", stderr)
 
-    def test_case_reconstruction_plan_reports_ineligible_without_execution(self) -> None:
+    def test_case_reconstruction_plan_reports_ineligible_without_execution(
+        self,
+    ) -> None:
         slug = self.create_case("Plan Ineligible")
         source = self.root / "package.whl"
         source.write_bytes(b"PK\x03\x04not-a-native-target")
@@ -613,6 +615,65 @@ class OSINTCLITests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("resurgam: error: Docker isolation is unavailable", stderr)
+
+    def test_artifact_analyse_reports_real_npm_manifest_capabilities(self) -> None:
+        slug = self.create_case("npm package CLI")
+        source = self.root / "package.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "package/package.json",
+                json.dumps(
+                    {
+                        "name": "cli-owned-ui",
+                        "version": "1.0.0",
+                        "dependencies": {"next": "^15", "react": "^19"},
+                        "scripts": {"build": "next build"},
+                    },
+                    sort_keys=True,
+                ),
+            )
+
+        result = self.invoke_json(
+            [
+                "artifact",
+                "analyse",
+                str(source),
+                "--case",
+                slug,
+                "--workspace",
+                str(self.workspace),
+            ]
+        )
+
+        self.assertTrue(result["ecosystem"]["selected"])
+        self.assertTrue(result["ecosystem"]["applicable"])
+        self.assertEqual(result["ecosystem"]["counts"]["manifests_emitted"], 1)
+        self.assertEqual(
+            result["ecosystem"]["counts"]["dependency_declarations"],
+            2,
+        )
+        self.assertEqual(
+            {item["technology"] for item in result["ecosystem"]["technologies"]},
+            {"Next.js", "React"},
+        )
+        self.assertTrue(result["ecosystem_normalization"]["selected"])
+
+        status, stdout, stderr = self.invoke(
+            [
+                "artifact",
+                "analyse",
+                result["artifact"]["properties"]["sha256"],
+                "--case",
+                slug,
+                "--workspace",
+                str(self.workspace),
+            ]
+        )
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn("Manifests:   1", stdout)
+        self.assertIn("Dependencies: 2", stdout)
+        self.assertIn("Packages:    cli-owned-ui@1.0.0", stdout)
+        self.assertIn("Technologies: Next.js, React", stdout)
 
     def test_artifact_analyse_forwards_only_isolated_ghidra_image_selection(
         self,
@@ -716,6 +777,71 @@ class OSINTCLITests(unittest.TestCase):
         self.assertEqual((status, stderr), (0, ""))
         self.assertIn("Ghidra:      partial\n", stdout)
         self.assertNotIn("Ghidra:      complete", stdout)
+
+    def test_artifact_analyse_human_output_surfaces_container_and_mobile_routes(
+        self,
+    ) -> None:
+        slug = self.create_case("Specialized Artifact CLI")
+        result = {
+            "analysis": {
+                "id": "analysis_fixture",
+                "properties": {"output_path": "analysis/sha256/fixture"},
+            },
+            "container": {
+                "selected": True,
+                "status": "complete",
+                "counts": {"images": 1, "layers": 3},
+                "images": [
+                    {
+                        "references": ["example/demo:1.0"],
+                        "image_digest": None,
+                        "platform": {
+                            "os": "linux",
+                            "architecture": "amd64",
+                            "variant": None,
+                        },
+                    }
+                ],
+            },
+            "mobile": {
+                "selected": True,
+                "status": "partial",
+                "platform": "android",
+                "packaging": "apk",
+                "counts": {
+                    "frameworks": 0,
+                    "native_libraries": 2,
+                    "dex_files": 4,
+                },
+                "application": {"bundle_id": "dev.example.demo"},
+            },
+            "ghidra": {"selected": False, "available": False},
+            "tool_runs": [],
+        }
+
+        with mock.patch(
+            "resurgam.cli.artifact.analyse_case_artifact",
+            return_value=result,
+        ):
+            status, stdout, stderr = self.invoke(
+                [
+                    "artifact",
+                    "analyse",
+                    "f" * 64,
+                    "--case",
+                    slug,
+                    "--workspace",
+                    str(self.workspace),
+                ]
+            )
+
+        self.assertEqual((status, stderr), (0, ""))
+        self.assertIn("Container:   complete", stdout)
+        self.assertIn("Image:       example/demo:1.0", stdout)
+        self.assertIn("Platform:    linux/amd64", stdout)
+        self.assertIn("Mobile:      android/apk (partial)", stdout)
+        self.assertIn("Application: dev.example.demo", stdout)
+        self.assertIn("2 native libraries, 4 DEX files", stdout)
 
     def test_artifact_decompose_cli_commits_safe_children(self) -> None:
         slug = self.create_case("Decompose CLI")
