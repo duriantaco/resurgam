@@ -33,6 +33,23 @@ archive cannot prove which server deployed it. A package declaration cannot
 prove runtime use. Resurgam keeps those joins absent until evidence supports
 them.
 
+## What a case remembers across captures
+
+The graph still contains immutable entity snapshots and relationships. The
+history-bearing knowledge layer adds:
+
+- a **stable subject** for one canonical kind and key, joining its snapshots;
+- immutable, timestamped **claims** with an explicit basis and evidence links;
+- **coverage** records naming the capability, declared scope, status, and known
+  gaps for each recorded bounded operation.
+
+Repeat the same authorised collection later to add another point in the
+evidence chronology, then select a graph node in the local dashboard to open
+its subject dossier. Differing values are displayed as observed changes, not
+automatically as contradictions. No coverage record means “not recorded,” not
+“absent.” Resurgam does not schedule monitoring, calculate a semantic diff, or
+resolve conflicting observations.
+
 ## Five analysis depths
 
 | Depth | What it means | Current examples |
@@ -82,7 +99,7 @@ by this manifest,” not “observed running in production.”
 
 | Product surface | Current state |
 | --- | --- |
-| Case and evidence workbench | Local SQLite cases, bounded public collectors, content-addressed artifacts, graph/evidence links, findings, one deterministic review agent, and a read-only React dashboard |
+| Case and evidence workbench | Local SQLite cases, bounded public collectors, content-addressed artifacts, immutable graph snapshots, stable subjects, timestamped claims, declared coverage and gaps, findings, one deterministic review agent, and a read-only React dashboard |
 | Artifact reverse engineering | Identification, bounded decomposition, generic inventory, npm/Python manifests, Docker/OCI metadata, APK/AAB/IPA metadata/member evidence, isolated ELF inventory, and optional native Ghidra enrichment |
 | Behavioural reconstruction | A separate engine for narrow deterministic Linux x86-64 JSON-compatible CLIs, with generated Python and differential verification |
 

@@ -1,8 +1,12 @@
 import { DemoGraph } from "./DemoGraph";
+import type { EvidenceNavigationProps } from "./DemoClaim";
 import type { DemoCase } from "./types";
 import styles from "./DemoWorkbench.module.css";
 
-export function GraphView({ investigation }: { readonly investigation: DemoCase }) {
+export function GraphView({
+  investigation,
+  onEvidence,
+}: { readonly investigation: DemoCase } & EvidenceNavigationProps) {
   return (
     <div className={styles.viewStack}>
       <div className={styles.sectionHeading}>
@@ -10,12 +14,18 @@ export function GraphView({ investigation }: { readonly investigation: DemoCase 
           <span className={styles.eyebrow}>Provenance model</span>
           <h2>Follow the edges. Notice the missing ones.</h2>
         </div>
-        <p>The small projection shows the case relationships that matter.</p>
+        <p>
+          Select a subject to inspect its cited facts, collection scope,
+          evidence timeline, and explicit gaps.
+        </p>
       </div>
       <DemoGraph
         nodes={investigation.graphNodes}
         edges={investigation.graphEdges}
         evidence={investigation.evidence}
+        scopes={investigation.scopedInputs}
+        assessments={investigation.assessments}
+        onEvidence={onEvidence}
       />
       <div className={styles.graphInventory}>
         <section>

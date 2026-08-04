@@ -59,13 +59,24 @@ export interface ClaimRecord {
   readonly evidenceIds: readonly string[];
 }
 
+export interface SubjectFactRecord {
+  readonly id: string;
+  readonly predicate: string;
+  readonly value: string;
+  readonly evidenceIds: readonly string[];
+}
+
 export interface GraphNodeRecord {
   readonly id: string;
   readonly label: string;
   readonly kind: string;
+  readonly subjectKey: string;
+  readonly identityBasis: string;
   readonly x: number;
   readonly y: number;
   readonly evidenceIds: readonly string[];
+  readonly latestFacts: readonly SubjectFactRecord[];
+  readonly gapAssessmentIds: readonly string[];
   readonly detail: string;
 }
 

@@ -181,15 +181,25 @@ paths or executed.
 ```bash
 resurgam graph export \
   --case juice-shop-public \
-  --output juice-shop-public.json
+  --output juice-shop-public.json \
+  --with-knowledge
 resurgam case show juice-shop-public
 resurgam dashboard --case juice-shop-public
 ```
 
 `dashboard` stays in the foreground. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> before
-running the optional commands below.
+running the optional commands below. In the dashboard, open **Graph**, search
+for `juice-shop.github.io`, and select the domain node in the map or node list.
+The **Subject dossier** shows its stable identity, latest evidence-bound facts,
+observed changes, collection coverage and known gaps, and evidence timeline.
 
-The captured reference case has this exact top-level shape:
+The entity selected in the graph is an immutable snapshot. The subject is the
+stable kind-and-key identity that joins snapshots across captures. Claims keep
+their observation time, basis, and evidence links instead of being overwritten
+by newer values. Coverage records say exactly which capability ran and within
+what scope; missing coverage means “not recorded,” never “absent.”
+
+The captured reference case has this compatible graph shape:
 
 ```text
 Case:          juice-shop-public
@@ -198,6 +208,11 @@ Relationships: 3096
 Observations:  5
 Findings:      0
 ```
+
+Current `case show` output also prints `Subjects`, `Claims`, and `Coverage`.
+Use the values from your own case: those knowledge-layer totals reflect the
+installed schema and every capture you performed, so they are deliberately not
+frozen into this live-data tutorial.
 
 Fresh DNS, TLS, HTTP, and release collection can change these totals. The
 current web collector can also add `web-resource` and `web-origin` entities for
@@ -219,6 +234,35 @@ The local dashboard is a read-only projection of this private case. Its full
 loopback URL contains a temporary token; do not expose it through a proxy or
 tunnel. The public `/demo` page is a static replay and never receives your case
 database or artifacts.
+
+### Add a second timestamped capture
+
+After enough time has passed for a fresh observation to be meaningful, and
+while the same direct contact remains authorised, stop the dashboard and run
+the original bounded domain command again:
+
+```bash
+resurgam collect domain juice-shop.github.io \
+  --case juice-shop-public \
+  --collector dns \
+  --collector web-surface
+
+resurgam graph export \
+  --case juice-shop-public \
+  --output juice-shop-public-with-history.json \
+  --with-knowledge
+resurgam dashboard --case juice-shop-public
+```
+
+Select the domain node again. The evidence timeline now has another capture;
+claims and coverage remain attached to their respective timestamps and
+evidence. If a recorded value differs, the dossier marks an observed change.
+That is not automatically a contradiction, vulnerability, deployment change,
+or conclusion about which value is correct. Repeating the command creates one
+more capture only—Resurgam does not install a monitor or schedule future runs.
+
+This optional repetition changes the reference counts above. Compare those
+counts before running it if you want to validate the frozen baseline first.
 
 ## The important truth boundaries
 

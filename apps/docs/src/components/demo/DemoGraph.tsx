@@ -1,27 +1,36 @@
 import { useMemo, useState } from "react";
 import type {
+  AssessmentRecord,
   EvidenceRecord,
   GraphEdgeRecord,
   GraphNodeRecord,
+  ScopeInputRecord,
 } from "./types";
+import { SubjectDossier } from "./SubjectDossier";
 import styles from "./DemoWorkbench.module.css";
 
 interface DemoGraphProps {
   readonly nodes: readonly GraphNodeRecord[];
   readonly edges: readonly GraphEdgeRecord[];
   readonly evidence: readonly EvidenceRecord[];
+  readonly scopes: readonly ScopeInputRecord[];
+  readonly assessments: readonly AssessmentRecord[];
+  readonly onEvidence: (id: string) => void;
 }
 
-export function DemoGraph({ nodes, edges, evidence }: DemoGraphProps) {
+export function DemoGraph({
+  nodes,
+  edges,
+  evidence,
+  scopes,
+  assessments,
+  onEvidence,
+}: DemoGraphProps) {
   const [selectedId, setSelectedId] = useState(nodes[0]?.id ?? "");
   const selected = nodes.find((node) => node.id === selectedId) ?? nodes[0];
   const nodeMap = useMemo(
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes],
-  );
-  const evidenceMap = useMemo(
-    () => new Map(evidence.map((item) => [item.id, item])),
-    [evidence],
   );
 
   return (
@@ -113,23 +122,13 @@ export function DemoGraph({ nodes, edges, evidence }: DemoGraphProps) {
         </div>
       </div>
       {selected ? (
-        <aside className={styles.graphInspector} aria-live="polite">
-          <span className={styles.eyebrow}>{selected.kind}</span>
-          <h3>{selected.label}</h3>
-          <p>{selected.detail}</p>
-          <h4>Supporting evidence</h4>
-          <ul>
-            {selected.evidenceIds.map((id) => {
-              const record = evidenceMap.get(id);
-              return (
-                <li key={id}>
-                  <code>{record?.collector ?? id}</code>
-                  {record ? ` — ${record.summary}` : ""}
-                </li>
-              );
-            })}
-          </ul>
-        </aside>
+        <SubjectDossier
+          subject={selected}
+          evidence={evidence}
+          scopes={scopes}
+          assessments={assessments}
+          onEvidence={onEvidence}
+        />
       ) : null}
     </div>
   );

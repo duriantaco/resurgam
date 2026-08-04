@@ -18,7 +18,9 @@ resurgam case export CASE --output PATH
 ```
 
 Case-scoped leaf commands accept `--workspace PATH`. The default workspace is
-`.resurgam`.
+`.resurgam`. Human-readable `case show` output includes counts for stable
+subjects, timestamped claims, and coverage records in addition to the
+compatible graph counts.
 
 ## Technical collection
 
@@ -40,6 +42,12 @@ resurgam collect domain juice-shop.github.io \
   --collector dns \
   --collector web-surface
 ```
+
+Every successful invocation is a one-shot, timestamped capture. Repeating the
+same bounded command later adds another observation, another set of
+evidence-bound claims, and another coverage record. It does not create a
+scheduled monitor. Human output prints each coverage capability, status, and
+known gaps; `--json` also includes the complete declared scope.
 
 ## Artifacts
 
@@ -67,6 +75,7 @@ import, build backend, container image, or mobile application.
 ```text
 resurgam graph show --case CASE
 resurgam graph export --case CASE --output PATH
+resurgam graph export --case CASE --output PATH --with-knowledge
 
 resurgam finding list --case CASE
 resurgam finding add --case CASE \
@@ -75,6 +84,13 @@ resurgam finding add --case CASE \
   --details-file PATH
 resurgam finding show FINDING_ID --case CASE
 ```
+
+The default graph export preserves the compatible entity/relationship graph.
+`--with-knowledge` adds a top-level `knowledge` document containing stable
+subjects, their immutable entity snapshots, timestamped claims and claim
+evidence links, and declared coverage. Use it when chronology and known gaps
+must travel with an export. `graph show` does not render a dossier; launch the
+dashboard and select a graph node for that bounded view.
 
 `finding add` requires existing entity and observation identifiers and defaults
 to a conservative candidate state.
