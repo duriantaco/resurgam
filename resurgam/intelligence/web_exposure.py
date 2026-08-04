@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 
 WEB_EXPOSURE_SCHEMA = "resurgam.web-html-exposure.v1"
@@ -14,6 +15,7 @@ WEB_EXPOSURE_SCHEMA = "resurgam.web-html-exposure.v1"
 
 @dataclass(frozen=True, slots=True)
 class WebExposureLimits:
+    max_body_bytes: int = 512 * 1024
     max_resources: int = 256
     max_origins: int = 64
     max_inline_scripts: int = 128
@@ -23,6 +25,7 @@ class WebExposureLimits:
 
     def __post_init__(self) -> None:
         for name in (
+            "max_body_bytes",
             "max_resources",
             "max_origins",
             "max_inline_scripts",
@@ -36,6 +39,7 @@ class WebExposureLimits:
 
     def to_dict(self) -> dict[str, int]:
         return {
+            "max_body_bytes": self.max_body_bytes,
             "max_resources": self.max_resources,
             "max_origins": self.max_origins,
             "max_inline_scripts": self.max_inline_scripts,
@@ -57,6 +61,8 @@ def inventory_html_exposure(
     selected_limits = limits or WebExposureLimits()
     if not isinstance(body, bytes):
         raise TypeError("HTML body must be bytes")
+    if len(body) > selected_limits.max_body_bytes:
+        raise ValueError("HTML body exceeds the configured byte limit")
     if not isinstance(document_url, str) or not document_url:
         raise ValueError("document_url must be non-empty text")
     rendered_content_type = (content_type or "").casefold()
@@ -326,7 +332,7 @@ def _safe_reference(
     default_port = 443 if scheme == "https" else 80
     authority = host if port in {None, default_port} else f"{host}:{port}"
     origin = f"{scheme}://{authority}"
-    path = parsed.path or "/"
+    path = _sanitized_path(parsed.path or "/")
     query = parsed.query.encode("utf-8")
     return {
         "origin": origin,
@@ -336,6 +342,44 @@ def _safe_reference(
         "fragment_present": bool(parsed.fragment),
         "reference_sha256": hashlib.sha256(joined.encode("utf-8")).hexdigest(),
     }
+
+
+def _sanitized_path(value: str) -> str:
+    """Redact obvious credential values embedded in otherwise public paths."""
+
+    sensitive = {
+        "accesskey",
+        "apikey",
+        "authtoken",
+        "clientsecret",
+        "credential",
+        "credentials",
+        "password",
+        "passwd",
+        "passphrase",
+        "privatekey",
+        "secret",
+        "token",
+    }
+    projected: list[str] = []
+    redact_next = False
+    for segment in value.split("/"):
+        if redact_next and segment:
+            projected.append("__redacted__")
+            redact_next = False
+            continue
+        key, separator, _candidate = segment.partition("=")
+        normalised_key = re.sub(
+            r"[^a-z0-9]+",
+            "",
+            unquote(key).casefold(),
+        )
+        if separator and normalised_key in sensitive:
+            projected.append(f"{key}=__redacted__")
+            continue
+        projected.append(segment)
+        redact_next = normalised_key in sensitive
+    return "/".join(projected)
 
 
 def _document_url(value: str) -> dict[str, Any]:

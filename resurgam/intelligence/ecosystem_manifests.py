@@ -27,6 +27,7 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from resurgam._json import stable_digest, strict_json_loads
 from resurgam.intelligence.package_identity import (
@@ -71,6 +72,74 @@ _PEP440_CLAUSE = re.compile(
     r"(?:===|~=|==|!=|<=|>=|<|>)\s*[A-Za-z0-9][A-Za-z0-9.*+!_~-]*\Z"
 )
 _DIRECT_REFERENCE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:[^\s\x00]+\Z")
+_URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'<>]+")
+_ASSIGNMENT_IN_TEXT = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<key>[A-Za-z_][A-Za-z0-9_]*)"
+    r"(?P<separator>\s*=\s*)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|[^\s;&|]+)"
+)
+_INLINE_FLAG_IN_TEXT = re.compile(
+    r"(?<![A-Za-z0-9_-])(?P<flag>--[A-Za-z][A-Za-z0-9_-]*)"
+    r"(?P<separator>=)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|[^\s;&|]+)"
+)
+_FOLLOWING_FLAG_IN_TEXT = re.compile(
+    r"(?<![A-Za-z0-9_-])(?P<flag>--[A-Za-z][A-Za-z0-9_-]*)"
+    r"(?P<separator>\s+)"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|[^\s;&|]+)"
+)
+_REDACTED_VALUE = "<redacted>"
+_URL_REDACTED_VALUE = "__redacted__"
+_SENSITIVE_KEYS = frozenset(
+    {
+        "ACCESS_KEY",
+        "APIKEY",
+        "API_KEY",
+        "AUTHORIZATION",
+        "AUTH_TOKEN",
+        "CLIENT_SECRET",
+        "CREDENTIAL",
+        "CREDENTIALS",
+        "NPM_TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "PASSPHRASE",
+        "PRIVATE_KEY",
+        "SECRET",
+        "TOKEN",
+    }
+)
+_SENSITIVE_KEY_SUFFIXES = (
+    "_ACCESS_KEY",
+    "_API_KEY",
+    "_AUTH_TOKEN",
+    "_CLIENT_SECRET",
+    "_CREDENTIAL",
+    "_CREDENTIALS",
+    "_PASSWORD",
+    "_PASSWD",
+    "_PASSPHRASE",
+    "_PRIVATE_KEY",
+    "_SECRET",
+    "_TOKEN",
+)
+_SENSITIVE_FLAGS = frozenset(
+    {
+        "--access-key",
+        "--api-key",
+        "--auth-token",
+        "--authorization",
+        "--client-secret",
+        "--credential",
+        "--credentials",
+        "--password",
+        "--passwd",
+        "--passphrase",
+        "--private-key",
+        "--secret",
+        "--token",
+    }
+)
 _MARKER_TOKEN = re.compile(
     r"\s*(?:(?P<string>'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")|"
     r"(?P<operator>===|~=|==|!=|<=|>=|<|>)|"
@@ -1972,6 +2041,8 @@ def _populate_npm_dependencies(
                     "dependency name and declaration must be bounded text",
                 )
                 continue
+            if dependency["sensitive_values_redacted"]:
+                _record_sensitive_redaction(record, budget, field_name)
             record["dependencies"].append(dependency)
 
     bundled = value.get("bundleDependencies", value.get("bundledDependencies"))
@@ -2044,13 +2115,17 @@ def _populate_npm_scripts(
                         "script name and target must be bounded text",
                     )
                     continue
+                projected_target, redacted = _sanitize_semantic_text(target)
+                if redacted:
+                    _record_sensitive_redaction(record, budget, "scripts")
                 record["scripts"].append(
                     {
                         "kind": "npm-script",
                         "group": "scripts",
                         "name": name,
-                        "target": target,
+                        "target": projected_target,
                         "target_sha256": hashlib.sha256(target.encode()).hexdigest(),
+                        "sensitive_values_redacted": redacted,
                     }
                 )
 
@@ -2557,6 +2632,8 @@ def _parse_wheel_metadata(
                 "requirement did not begin with a supported distribution name",
             )
             continue
+        if dependency["sensitive_values_redacted"]:
+            _record_sensitive_redaction(record, budget, "Requires-Dist")
         record["dependencies"].append(dependency)
     record["dependencies"].sort(key=_dependency_sort_key)
     return record
@@ -2718,6 +2795,8 @@ def _append_python_requirements(
                 "requirement did not begin with a supported distribution name",
             )
             continue
+        if dependency["sensitive_values_redacted"]:
+            _record_sensitive_redaction(record, budget, source_field)
         record["dependencies"].append(dependency)
 
 
@@ -2780,12 +2859,17 @@ def _append_entry_point(
             "entry-point declaration limit reached",
         )
         return
+    projected_target, redacted = _sanitize_semantic_text(target)
+    if redacted:
+        _record_sensitive_redaction(record, budget, group)
     record["entry_points"].append(
         {
             "kind": kind,
             "group": group,
             "name": name,
-            "target": target,
+            "target": projected_target,
+            "target_sha256": hashlib.sha256(target.encode()).hexdigest(),
+            "sensitive_values_redacted": redacted,
         }
     )
 
@@ -2844,13 +2928,20 @@ def _npm_dependency(
         ecosystem, canonical_name = canonical_package_name("npm", raw_name)
     except ValueError:
         return None
+    projected_declaration, redacted = _sanitize_optional_semantic_text(declaration)
     return {
         "ecosystem": ecosystem,
         "raw_name": raw_name,
         "canonical_name": canonical_name,
         "purl": package_purl(ecosystem, canonical_name),
         "scope": scope,
-        "declaration": declaration,
+        "declaration": projected_declaration,
+        "declaration_sha256": (
+            hashlib.sha256(declaration.encode()).hexdigest()
+            if declaration is not None
+            else None
+        ),
+        "sensitive_values_redacted": redacted,
         "resolved_version": None,
         "direct": True,
         "optional": optional,
@@ -2902,13 +2993,16 @@ def _python_dependency(
         rendered_optional = True
     elif conditional:
         rendered_scope = f"{scope}:conditional"
+    projected_requirement, redacted = _sanitize_semantic_text(requirement)
     return {
         "ecosystem": ecosystem,
         "raw_name": raw_name,
         "canonical_name": canonical_name,
         "purl": package_purl(ecosystem, canonical_name),
         "scope": rendered_scope,
-        "declaration": requirement,
+        "declaration": projected_requirement,
+        "declaration_sha256": hashlib.sha256(requirement.encode()).hexdigest(),
+        "sensitive_values_redacted": redacted,
         "resolved_version": None,
         "direct": True,
         "optional": rendered_optional,
@@ -3083,6 +3177,147 @@ def _text_within_limit(value: str, limits: EcosystemInventoryLimits) -> bool:
         return len(value.encode("utf-8")) <= limits.max_text_bytes
     except UnicodeEncodeError:
         return False
+
+
+def _sanitize_optional_semantic_text(
+    value: str | None,
+) -> tuple[str | None, bool]:
+    if value is None:
+        return None, False
+    return _sanitize_semantic_text(value)
+
+
+def _sanitize_semantic_text(value: str) -> tuple[str, bool]:
+    """Remove clear credentials before text reaches summaries or graph facts."""
+
+    redacted = False
+
+    def sanitize_url(match: re.Match[str]) -> str:
+        nonlocal redacted
+        projected, changed = _sanitize_url_reference(match.group(0))
+        redacted = redacted or changed
+        return projected
+
+    projected = _URL_IN_TEXT.sub(sanitize_url, value)
+
+    def sanitize_assignment(match: re.Match[str]) -> str:
+        nonlocal redacted
+        key = match.group("key")
+        if not _is_sensitive_key(key):
+            return match.group(0)
+        redacted = True
+        return f"{key}{match.group('separator')}{_REDACTED_VALUE}"
+
+    projected = _ASSIGNMENT_IN_TEXT.sub(sanitize_assignment, projected)
+
+    def sanitize_flag(match: re.Match[str]) -> str:
+        nonlocal redacted
+        flag = match.group("flag")
+        if _normalise_flag(flag) not in _SENSITIVE_FLAGS:
+            return match.group(0)
+        redacted = True
+        return f"{flag}{match.group('separator')}{_REDACTED_VALUE}"
+
+    projected = _INLINE_FLAG_IN_TEXT.sub(sanitize_flag, projected)
+    projected = _FOLLOWING_FLAG_IN_TEXT.sub(sanitize_flag, projected)
+    return projected, redacted
+
+
+def _sanitize_url_reference(value: str) -> tuple[str, bool]:
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except (UnicodeError, ValueError):
+        return "url-sha256:" + hashlib.sha256(value.encode()).hexdigest(), True
+    if not parsed.scheme or parsed.hostname is None:
+        return "url-sha256:" + hashlib.sha256(value.encode()).hexdigest(), True
+    host = parsed.hostname
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None:
+        authority = f"{authority}:{port}"
+    changed = parsed.username is not None or parsed.password is not None
+    path, path_changed = _sanitize_url_path(parsed.path)
+    changed = changed or path_changed or bool(parsed.query) or bool(parsed.fragment)
+    safe_query_parts: list[str] = []
+    if parsed.username is not None or parsed.password is not None:
+        userinfo = value.split("//", 1)[1].split("@", 1)[0]
+        safe_query_parts.append(
+            "userinfo-sha256=" + hashlib.sha256(userinfo.encode()).hexdigest()
+        )
+    if parsed.query:
+        safe_query_parts.append(
+            "query-sha256=" + hashlib.sha256(parsed.query.encode()).hexdigest()
+        )
+    fragment = (
+        "fragment-sha256=" + hashlib.sha256(parsed.fragment.encode()).hexdigest()
+        if parsed.fragment
+        else ""
+    )
+    return (
+        urlunsplit(
+            (parsed.scheme, authority, path, "&".join(safe_query_parts), fragment)
+        ),
+        changed,
+    )
+
+
+def _sanitize_url_path(value: str) -> tuple[str, bool]:
+    parts = value.split("/")
+    changed = False
+    redact_next = False
+    projected: list[str] = []
+    for part in parts:
+        if redact_next and part:
+            projected.append(_URL_REDACTED_VALUE)
+            changed = True
+            redact_next = False
+            continue
+        key, separator, _candidate = part.partition("=")
+        if separator and _is_sensitive_key(key):
+            projected.append(f"{key}={_URL_REDACTED_VALUE}")
+            changed = True
+            continue
+        projected.append(part)
+        redact_next = part.casefold().replace("_", "-") in {
+            "access-key",
+            "api-key",
+            "auth-token",
+            "client-secret",
+            "credential",
+            "credentials",
+            "password",
+            "private-key",
+            "secret",
+            "token",
+        }
+    return "/".join(projected), changed
+
+
+def _is_sensitive_key(value: str) -> bool:
+    normalised = re.sub(r"[^A-Za-z0-9]+", "_", value).strip("_").upper()
+    compact = normalised.replace("_", "")
+    exact = {item.replace("_", "") for item in _SENSITIVE_KEYS}
+    suffixes = tuple(item.replace("_", "") for item in _SENSITIVE_KEY_SUFFIXES)
+    return compact in exact or compact.endswith(suffixes)
+
+
+def _normalise_flag(value: str) -> str:
+    return value.casefold().replace("_", "-")
+
+
+def _record_sensitive_redaction(
+    record: dict[str, Any],
+    budget: _SemanticBudget,
+    field: str,
+) -> None:
+    record["status"] = "partial"
+    _add_diagnostic(
+        record["diagnostics"],
+        budget,
+        "sensitive-value-redacted",
+        field,
+        "credential-shaped semantic value was replaced; raw artifact hash retained",
+    )
 
 
 def _bounded_pair(

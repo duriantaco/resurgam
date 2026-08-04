@@ -25,7 +25,10 @@ from resurgam.intelligence.collectors.http import (
 from resurgam.intelligence.identifiers import normalize_domain
 from resurgam.intelligence.model import Entity, Observation, Relationship
 from resurgam.intelligence.technology_identity import canonical_technology_entity
-from resurgam.intelligence.web_exposure import inventory_html_exposure
+from resurgam.intelligence.web_exposure import (
+    WebExposureLimits,
+    inventory_html_exposure,
+)
 
 
 _DEFAULT_TIMEOUT_SECONDS = 10.0
@@ -191,13 +194,21 @@ class WebSurfaceCollector:
             response.body,
             document_url=response.url,
             content_type=response.headers.get("content-type"),
+            limits=WebExposureLimits(max_body_bytes=self._max_response_bytes),
+        )
+        final_reference = html["document_url"]
+        if not isinstance(final_reference, Mapping):
+            raise ValueError("web-surface HTML inventory returned an invalid document URL")
+        safe_final_url = (
+            f"{str(final_reference['origin'])}{str(final_reference['path'])}"
         )
         signals = _detect_technologies(response, html)
         evidence_document = {
             "schema_version": "resurgam.web-surface.v2",
             "domain": domain,
             "request_url": endpoint,
-            "final_url": response.url,
+            "final_url": safe_final_url,
+            "final_url_reference": dict(final_reference),
             "contact": "direct-target",
             "resolved_addresses": list(addresses),
             "resolution": {
@@ -246,7 +257,14 @@ class WebSurfaceCollector:
                 "content_type": selected_headers.get("content-type"),
                 "response_body_bytes": len(response.body),
                 "response_body_sha256": response.sha256,
-                "final_url": response.url,
+                "final_url": safe_final_url,
+                "final_url_query_present": (
+                    final_reference.get("query_present") is True
+                ),
+                "final_url_query_sha256": final_reference.get("query_sha256"),
+                "final_url_fragment_present": (
+                    final_reference.get("fragment_present") is True
+                ),
                 "contact": "direct-target",
             },
         )
@@ -568,6 +586,8 @@ def _validate_final_response(response: HTTPResponse, domain: str) -> None:
         or parsed.hostname is None
         or parsed.hostname.lower() != domain
         or port not in {None, 443}
+        or parsed.username is not None
+        or parsed.password is not None
     ):
         raise ValueError("web-surface response escaped the scoped HTTPS origin")
 

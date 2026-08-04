@@ -137,6 +137,111 @@ class EcosystemManifestTests(unittest.TestCase):
         self.assertEqual(technologies["TypeScript"]["scope"], "development")
         self.assertEqual(technologies["pnpm"]["basis"], "declared-package-manager")
 
+    def test_semantic_inventory_redacts_credentials_before_graph_projection(
+        self,
+    ) -> None:
+        secrets = (
+            "dependency-password",
+            "dependency-query-token",
+            "dependency-fragment-token",
+            "script-environment-token",
+            "script-flag-token",
+            "entry-password",
+            "entry-query-token",
+        )
+        payload = json.dumps(
+            {
+                "name": "credential-fixture",
+                "dependencies": {
+                    "private-dependency": (
+                        "git+https://reader:dependency-password@packages.example.invalid/"
+                        "token/path-secret?auth=dependency-query-token"
+                        "#dependency-fragment-token"
+                    )
+                },
+                "scripts": {
+                    "publish": (
+                        "NPM_TOKEN=script-environment-token npm publish "
+                        "--token script-flag-token"
+                    )
+                },
+                "bin": {
+                    "credential-fixture": (
+                        "https://reader:entry-password@example.invalid/bin"
+                        "?token=entry-query-token"
+                    )
+                },
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+
+        inventory = self.analyse(payload, artifact_format="json")
+        artifact = Entity(
+            kind="artifact",
+            key=f"sha256:{inventory.root_artifact_sha256}",
+            label="credential fixture",
+            properties={"sha256": inventory.root_artifact_sha256},
+        )
+        graph = normalise_ecosystem_graph(
+            inventory,
+            artifact_entity_id=artifact.id,
+        )
+
+        self.assertEqual(inventory.status, "partial")
+        manifest = inventory.manifests[0]
+        self.assertTrue(
+            all(
+                item["sensitive_values_redacted"]
+                for item in (
+                    *manifest["dependencies"],
+                    *manifest["scripts"],
+                    *manifest["entry_points"],
+                )
+            )
+        )
+        self.assertIn(
+            "sensitive-value-redacted",
+            {item["code"] for item in manifest["diagnostics"]},
+        )
+        rendered = json.dumps(
+            {
+                "inventory": inventory.to_dict(),
+                "graph": graph.to_dict(),
+            },
+            sort_keys=True,
+        )
+        for secret in secrets:
+            self.assertNotIn(secret, rendered)
+        self.assertIn("<redacted>", rendered)
+        self.assertIn("query-sha256=", rendered)
+        self.assertIn("/token/__redacted__", rendered)
+
+    def test_pep508_direct_reference_credentials_are_not_retained(self) -> None:
+        secrets = (
+            "pep-password",
+            "pep-path-token",
+            "pep-query-token",
+            "pep-fragment-token",
+        )
+        payload = (
+            b'[project]\nname="pep-fixture"\nversion="1.0.0"\n'
+            b'dependencies=["PrivateLib @ '
+            b'https://reader:pep-password@packages.example.invalid/'
+            b'token/pep-path-token?token=pep-query-token#pep-fragment-token"]\n'
+        )
+
+        inventory = self.analyse(payload, artifact_format="text")
+
+        self.assertEqual(inventory.status, "partial")
+        dependency = inventory.manifests[0]["dependencies"][0]
+        self.assertTrue(dependency["sensitive_values_redacted"])
+        self.assertIn("/__redacted__", dependency["declaration"])
+        self.assertIn("query-sha256=", dependency["declaration"])
+        rendered = json.dumps(inventory.to_dict(), sort_keys=True)
+        for secret in secrets:
+            self.assertNotIn(secret, rendered)
+
     def test_npm_tgz_is_scanned_without_extracting_member_paths(self) -> None:
         document = b'{"name":"tgz-fixture","dependencies":{"fastify":"^5"}}'
         output = io.BytesIO()

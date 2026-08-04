@@ -73,6 +73,36 @@ class WebExposureTests(unittest.TestCase):
         self.assertEqual(result["status"], "not-applicable")
         self.assertEqual(result["resources"], [])
 
+    def test_document_paths_redact_credential_shaped_segments(self) -> None:
+        result = inventory_html_exposure(
+            b"<!doctype html>",
+            document_url=(
+                "https://example.com/token/path-secret"
+                "?token=query-secret#fragment-secret"
+            ),
+            content_type="text/html",
+        )
+
+        self.assertEqual(
+            result["document_url"]["path"],
+            "/token/__redacted__",
+        )
+        self.assertTrue(result["document_url"]["query_present"])
+        self.assertTrue(result["document_url"]["fragment_present"])
+        rendered = repr(result)
+        self.assertNotIn("path-secret", rendered)
+        self.assertNotIn("query-secret", rendered)
+        self.assertNotIn("fragment-secret", rendered)
+
+    def test_rejects_html_bodies_over_the_standalone_limit(self) -> None:
+        with self.assertRaisesRegex(ValueError, "configured byte limit"):
+            inventory_html_exposure(
+                b"12345",
+                document_url="https://example.com/",
+                content_type="text/html",
+                limits=WebExposureLimits(max_body_bytes=4),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
