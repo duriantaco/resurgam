@@ -1,61 +1,165 @@
 ---
 title: Capabilities and limits
-description: An honest matrix of implemented, partial, planned, and unsupported Resurgam surfaces.
+description: The exact current support matrix by investigation subject, concrete input, evidence depth, and missing analyser.
 ---
 
 # Capabilities and limits
 
-This page is the public current-state map. Update it alongside implementation
-and tests whenever a capability boundary changes.
+This is the public current-state map. “Supports websites, servers, packages,
+mobile and containers” is too vague: support means a specific analyser can
+recover a specific class of evidence from a concrete input. It does not mean
+every target receives the same depth.
 
-## Current matrix
+## Depth key
 
-| Surface | State | Important boundary |
+| Depth | Evidence recovered |
+| --- | --- |
+| 1 — Public surface | Attributed DNS/TLS/HTTPS-root, GitHub release, or OSV records |
+| 2 — Archive structure | Content identity, safe members, deduplication, and containment lineage |
+| 3 — Format-specific metadata | npm/Python declarations, container image metadata, or mobile package metadata and member evidence |
+| 4 — Native semantics | Compiled symbols/functions/imports/calls/CFG/decompilation/p-code where supported |
+| 5 — Observed behaviour | Executed probes and original-versus-clone comparison for a narrow CLI |
+
+Depth is input-specific. A public page observation does not become source-code
+analysis. Recognising an APK, image archive, or firmware file does not imply a
+decompiler or full platform laboratory exists for it.
+
+## Public and live subjects
+
+| Subject | Accepted input | Current capability | Depth | Not currently established |
+| --- | --- | --- | --- | --- |
+| Public website/web app | Concrete domain | System-resolver A/AAAA and an explicitly selected request starting at the HTTPS root. The evidence includes the final same-origin URL, status, body size/digest, selected headers, separately verified TLS leaf, supported HTML resource references/origins, inline-script hashes, generator markers and rule-based technology indications | 1 | Other routes, fetched assets, bundle/source-map contents, rendered DOM, JavaScript execution, API discovery, accounts, private source/backend/database |
+| Live server/backend | Domain or lawfully supplied server bytes | The same public HTTPS-edge observation for the domain; offline analysis of supplied bytes follows the applicable artifact route | 1–4 depending on bytes | Open ports/services, server OS/version, origin infrastructure, processes, authentication, database or internal network. A `server` header is only a returned header value |
+| Deployed frontend | Concrete domain | Selected script, stylesheet, module-preload, web-manifest, icon and script/style-preload references from the returned root HTML; referenced origins; generator and supported framework/build markers | 1 | Referenced resources are not fetched; no chunks, sources, imports, routes, endpoints, source maps, browser state or runtime behaviour |
+| Public GitHub project | `OWNER/REPOSITORY` | First 100 public releases and release-asset records, with continuation metadata in the immediate result | 1 | Source/commits/issues/PRs, repository-wide search, ownership proof, tag-to-byte or build provenance |
+| Published vulnerability | CVE or GHSA | One attributed OSV record, aliases, references, and published affected-package declarations | 1 | Match to a supplied artifact, reachability, exploitability, remediation validation, novelty |
+
+The TLS leaf is obtained through a separate verified TLS probe. The evidence
+explicitly says it is not cryptographically bound to the subsequent HTTP
+connection. The root body is parsed under a 512 KiB response cap but is not
+retained; resource queries are represented by hashes rather than exposed query
+values. Redirect history is not retained.
+
+## Supplied artifact subjects
+
+| Subject | Accepted input | Current capability | Depth | Not currently established |
+| --- | --- | --- | --- | --- |
+| Frontend/npm project | ZIP/TAR/gzip or direct npm JSON | `package.json`, `package-lock.json`, `npm-shrinkwrap.json`; identity, engine/package-manager declarations, dependency scopes/constraints, lock records present in the input, scripts, binary/module entry points and dependency-derived technology indications | 2–3 | JavaScript/TypeScript AST, imports, route/API extraction, source-map or bundle analysis, transitive resolution, install or runtime use |
+| Python project/wheel | ZIP/TAR/gzip, `pyproject.toml`, or wheel | Project/wheel identity, version, Python requirement, build backend/requirements, dependencies and optional groups, wheel tags, console/GUI/plugin entry points and dependency-derived technology indications | 2–3 | Python imports/call graph, code semantics, dynamic metadata evaluation, build execution, registry lookup, transitive resolution |
+| Native ELF | Supplied bytes | Generic identity/strings; fixed network-disabled Docker inventory for symbols/imports/exports; optional Ghidra functions/calls/CFG/decompilation/p-code | 2–4 | Dynamic execution/tracing, perfect source recovery, guaranteed complete decompilation |
+| PE/Mach-O | Supplied bytes | Generic inventory/strings and optional Ghidra native enrichment | 2–4 | ELF-equivalent isolated inventory, dynamic platform behaviour, signing/trust decisions |
+| APK | Supplied APK | Bounded ZIP evidence; opaque `AndroidManifest.xml`; DEX/native-library paths, hashes and content-magic classification; legacy signature-container and APK signing-block-marker presence; encrypted-member evidence | 2–3 | Manifest permissions/components/SDK decoding, resources, DEX semantics/decompilation, signature identity/validity, runtime behaviour |
+| AAB | Supplied AAB | Bounded module/manifest layout; module names; opaque protobuf/XML documents; DEX/native-library paths, hashes and content-magic classification; signing-material presence | 2–3 | Protobuf metadata, permissions/components/resources, DEX semantics, generated APK set, signature validity, runtime behaviour |
+| IPA | Supplied IPA | Bounded plist parsing for app/extension identity, version, minimum OS, executable, URL schemes, usage-description keys, ATS, background modes and device families; framework/native-member evidence; signing-material presence; limited main Mach-O encryption-command evidence | 2–3 | Entitlements/provisioning-profile decoding, signing identity/validity, Objective-C/Swift semantics, complete Mach-O analysis, endpoints, runtime behaviour |
+| Docker-save archive | Supplied uncompressed TAR | Image references, config digest, platform/created values, declared entrypoint/command with recognised secret-shaped values redacted, environment key names (values omitted from this inventory), workdir/user/ports/volumes, ordered layer paths/digests and archive sizes | 2–3 | Layer-content verification, whiteout-aware root filesystem, installed packages, SBOM, image execution/runtime topology |
+| OCI image layout | Supplied uncompressed TAR | `oci-layout`, bounded index/manifest/config traversal, references, descriptor and config metadata, platform/runtime declarations and ordered layer descriptors. Manifest/config blob integrity and descriptor size are checked where read | 2–3 | Layer payload digests are not verified; no rootfs projection, package inventory, SBOM, execution or registry access |
+| Firmware | Supplied bytes | Digest, shallow identification/header inventory, bounded strings | shallow 2 | Filesystem carving, compression/encryption recovery, CPU/platform model, disassembly, emulation, device behaviour |
+| DEX/WebAssembly/Java archive | Supplied bytes | Identification, generic strings; archive traversal for Java archives | shallow 2 | Method/function semantics, calls/CFG/decompilation for these formats, VM/runtime behaviour |
+| Narrow authorised CLI | Runnable deterministic Linux x86-64 program with JSON-compatible I/O | Observation, schema-guided exploration, Python generation, and differential verification | 5 | GUI/network protocols, arbitrary argument parsers, nondeterministic systems, original source, proof over all inputs |
+
+Android manifest records are called **opaque** because their contents are not
+decoded. “Signing evidence present” means a recognised container or marker was
+observed; validation is explicitly `not-performed`. iOS usage-description keys
+are declarations, not granted permissions or signed entitlements. A container
+port is declared configuration, not evidence of a listening process.
+Credential-shaped container command values in recognised assignment/flag forms
+are replaced with `<redacted>`; the diagnostic and partial status make that
+loss visible rather than exposing those values in the result or digest.
+This protection applies to the container metadata projection only. The exact
+supplied archive remains in the case, and generic strings or other analysis
+output may still contain sensitive material; Resurgam is not a secret scanner.
+
+## Platform capabilities
+
+| Platform feature | State | Boundary |
 | --- | --- | --- |
-| Local cases and evidence graph | Implemented | Local, single-user, SQLite-backed; exports are plaintext |
-| Read-only React dashboard | Implemented | Loopback and token-bound; not a hosted or mutating platform |
-| Public website/domain surface | Implemented | Passive DNS plus an explicitly selected, bounded request to one concrete HTTPS root; no crawling, port scan, or private-backend access |
-| OSV and GitHub releases | Implemented | Fixed-purpose public metadata sources, not general research or applicability analysis |
-| `public-surface` review agent | Implemented | Deterministic, network-free, DNS surface only |
-| ZIP/TAR decomposition | Implemented | Bounded streaming; members are never automatically executed |
-| Generic artifact identification | Implemented | Identity and shallow metadata do not imply deep analysis |
-| Native ELF inventory | Implemented route | Requires the fixed Docker image and fails closed when unavailable |
-| Optional Ghidra enrichment | Implemented route | Native-code backend only; separately built image and real-tool gate caveats apply |
-| APK/AAB, IPA, wheel metadata | Partial | Bounded structural subset; no full platform laboratory |
-| Containers, firmware, WebAssembly | Partial | Identification/decomposition varies; no universal semantic recovery |
-| Standalone JSON CLI reconstruction | Implemented narrow scope | Agreement covers executed probes, not all possible behaviour |
-| Case-bound reconstruction | Planning only | Does not yet execute, publish a clone, or independently verify it in the case |
-| Artifact SBOM and CVE applicability | Planned | A component or OSV record is not proof of reachability or exploitability |
-| Arbitrary website crawling and remote artifact acquisition | Not implemented | `web-surface` observes one scoped HTTPS root and does not follow site links or download artifacts |
-| Nmap, Naabu, active discovery | Not implemented | Awaits explicit signed scope, policy, budgets, and approval gates |
-| General model-driven investigation agents | Planned | Agents will receive typed capabilities, never a general shell |
-| Zero-day classification or disclosure | Not implemented | Novelty requires separate human research and disclosure review |
+| Local cases and evidence graph | Implemented | Single-user SQLite; exports are plaintext |
+| Content-addressed artifact store | Implemented | A digest identifies bytes, not origin, safety, or permission |
+| Read-only React dashboard | Implemented | Loopback and token-bound; not hosted and cannot mutate a case |
+| DNS/web-surface/OSV/GitHub collectors | Implemented | Fixed-purpose and bounded; no general research browser |
+| `public-surface` review agent | Implemented | Deterministic, network-free, DNS graph review only |
+| ZIP/TAR recursive decomposition | Implemented | Shared count/depth/byte/ratio/time budgets; members never auto-execute |
+| npm/Python ecosystem inventory | Implemented | In-process bounded parsing; declarations only, no package code or package manager execution |
+| Docker/OCI metadata inventory | Implemented | In-process bounded metadata route; no layer extraction, rootfs projection, package inventory, execution or SBOM |
+| APK/AAB/IPA metadata inventory | Implemented | In-process bounded metadata/member-evidence route; Android documents remain opaque and signatures are not validated |
+| Native ELF inventory | Implemented route | Fixed Docker image; fails closed when unavailable |
+| Ghidra enrichment | Implemented optional route | Native formats only; partial decompilation stays partial |
+| Standalone JSON CLI reconstruction | Implemented narrow route | Agreement covers executed probes only |
+| Case-bound reconstruction | Planning only | No case artifact execution, clone publication, or verification |
+| Artifact SBOM and automatic CVE applicability | Not implemented | Package declarations and OSV records coexist but are not automatically joined into an applicability verdict |
+| Active Nmap/Naabu discovery | Not implemented | Requires a separate signed-scope, approval, rate, and audit model |
+| General investigation agents | Planned | Current agent has no model, network, or shell |
+| Zero-day classification/disclosure | Not implemented | Novelty and disclosure require separate human research and review |
 | Multi-user hosted platform | Not implemented | No RBAC, tenant isolation, credential vault, or retention service |
 
-## Supported does not mean equivalent
+## What `artifact analyse` does automatically
 
-Resurgam can identify many artifact families because safe identity and routing
-must come before deeper tooling. Recognition of ELF, PE, Mach-O, WebAssembly,
-DEX, APK/AAB, IPA, Python wheels, Java archives, containers, or firmware does
-not mean they all receive the same analysis depth.
+For a supported archive or direct manifest document it runs generic static
+inventory and the applicable format profiles. The ecosystem profile scans
+ZIP/TAR/gzip members without extracting them to paths and recognises supported
+npm and Python manifest records. It produces:
 
-Ghidra is one optional backend for supported native code. It is not the product,
-not an Android analyser, not a website reader, and not a scanner.
+- parsed manifests and diagnostics;
+- package identities and PURLs;
+- dependency declarations and npm lock records;
+- package scripts and Python/npm entry points;
+- technology signals whose basis is a declared dependency or package manager;
+- immutable output and tool receipts;
+- evidence-linked `package-manifest`, `package`, `package-version`,
+  `package-script`, `package-entry-point`, and `technology` graph entities.
 
-## Target boundary in one table
+It never treats a manifest command as executable instructions. It does not run
+scripts, imports, build backends, lockfile installers, or registry requests.
 
-| Input | In scope now | Not implied |
-| --- | --- | --- |
-| Website/domain | Public DNS, verified TLS leaf, bounded HTTPS-root response metadata/digest, supported direct technology signals | Origin server, private backend, database, accounts, arbitrary paths, open ports |
-| Repository/release/CVE | Published GitHub or OSV records | Source-to-artifact provenance, affected/reachable code, exploitability |
-| Supplied package/archive/native/mobile/firmware/container bytes | Content identity, safe decomposition, available structural metadata and typed analysers | Equal semantic depth for every format, safety, origin, or vulnerability |
-| Narrow authorised deterministic CLI | Probe-scoped behavioural reconstruction and verification | Original source recovery or proof over unexecuted inputs |
+Structurally recognised Docker/OCI archives also receive the container profile;
+APK/AAB/IPA inputs receive the mobile profile. Their result documents and tool
+receipts live in the immutable analysis tree:
+
+```text
+ecosystem/manifest-inventory.json
+container/inventory.json
+mobile/metadata.json
+receipts/ecosystem.json
+receipts/container.json
+receipts/mobile.json
+```
+
+Only applicable profiles are selected. Each result reports `complete`,
+`partial`, or `failed`, along with limits hit, diagnostics/warnings and known
+gaps. Format-specific graph normalisation adds image/layer or mobile
+application/component relationships with evidence links; it does not convert
+metadata into runtime proof.
 
 ## Evidence language
 
-- A digest identifies bytes; it does not prove safety, origin, ownership, or permission.
-- A collector observation records what a source returned at a time; it is not universal truth.
-- A finding is a cited analyst or collector claim; its state does not imply novelty.
-- `ready` in case-bound planning means statically eligible, not reconstructed or verified.
+- **Observed** means a collector or analyser returned the stored fact under a
+  recorded request, limit set, and tool version.
+- **Declared** means a manifest or public record stated it; it is not runtime
+  proof.
+- **Indicates** means a bounded heuristic has an explicit basis; it is not a
+  hidden architecture claim.
+- **Evidence present** means matching bytes or structure were observed; it does
+  not mean cryptographic validity or operational use was established.
+- A digest identifies exact bytes; it does not prove origin, safety, ownership,
+  or authorisation.
+- A published affected-package range does not prove a case artifact is
+  affected, reachable, or exploitable.
+- `ready` in case-bound planning means statically eligible, not reconstructed
+  or verified.
 - `100% observed agreement` is scoped to executed probes.
-- Unavailable data stays unavailable; Resurgam should not fabricate it.
+- Unavailable evidence stays unavailable; Resurgam should not fabricate it.
+
+Ghidra is one optional backend for native-code depth. It is not a website
+reader, Android/Dex analyser, network scanner, package analyser, container
+runtime, or the product itself.
+
+## Permitted targets
+
+Use Resurgam only on systems and bytes you own or are authorised to assess.
+Public reachability is not blanket authorisation for active investigation:
+`web-surface` makes direct target contact and must be selected explicitly.
+Prefer your own systems, lawfully obtained applications/images, permissively
+licensed open-source releases, and intentionally vulnerable training targets
+whose rules allow the work. Do not use the project as permission to bypass
+accounts, access private backends, scan unrelated infrastructure, exploit a
+service, or publish sensitive findings.

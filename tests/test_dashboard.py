@@ -103,8 +103,29 @@ class DashboardRepositoryTests(unittest.TestCase):
         analysis = analyses["items"][0]
         self.assertEqual(analysis["status"], "complete")
         self.assertEqual(analysis["artifact_id"], self.records["artifact"].id)
+        ecosystem = analysis["ecosystem"]
+        self.assertTrue(ecosystem["applicable"])
+        self.assertEqual(ecosystem["packages"][0]["name"], "owned-ui")
+        self.assertEqual(ecosystem["dependencies"][0]["scope"], "runtime")
+        self.assertEqual(
+            ecosystem["technologies"][0]["basis"],
+            "declared-dependency",
+        )
+        container = analysis["container"]
+        self.assertEqual(container["images"][0]["layout"], "docker-save")
+        self.assertEqual(container["images"][0]["volumes"], ["/data"])
+        self.assertEqual(container["images"][0]["platform_basis"], "configuration")
+        self.assertEqual(
+            container["diagnostics"][0]["code"],
+            "command-secret-redacted",
+        )
+        mobile = analysis["mobile"]
+        self.assertEqual(mobile["application"]["bundle_id"], "dev.example.demo")
+        self.assertEqual(mobile["limits_hit"], ["reported-path-limit"])
+        self.assertEqual(mobile["skipped_records_omitted"], 2)
         self.assertNotIn("output_path", canonical(analysis))
         self.assertNotIn("private-image", canonical(analysis))
+        self.assertNotIn("must-not-leak", canonical(analysis))
 
         tool_runs = self.repository.tool_runs(PageRequest())
         tool = tool_runs["items"][0]
@@ -200,9 +221,7 @@ class DashboardServerTests(unittest.TestCase):
 
     def test_api_rejects_other_cases_mutation_and_invalid_queries(self) -> None:
         headers = {"Authorization": f"Bearer {TOKEN}"}
-        status, _, body = self._request(
-            "GET", "/api/v1/cases/sibling", headers=headers
-        )
+        status, _, body = self._request("GET", "/api/v1/cases/sibling", headers=headers)
         self.assertEqual(status, 404)
         self.assertEqual(strict_json_loads(body)["error"]["code"], "case_not_found")
 
@@ -437,6 +456,173 @@ def _create_case(workspace: Path) -> dict[str, Entity]:
                 }
             ],
             "ghidra": {"selected": False, "available": False},
+            "ecosystem": {
+                "selected": True,
+                "applicable": True,
+                "status": "complete",
+                "counts": {
+                    "manifests_emitted": 1,
+                    "valid_manifests": 1,
+                    "invalid_manifests": 0,
+                    "packages": 1,
+                    "dependency_declarations": 1,
+                    "locked_packages": 0,
+                    "scripts": 1,
+                    "entry_points": 0,
+                    "technology_signals": 1,
+                    "members_skipped": 0,
+                },
+                "manifests": [
+                    {
+                        "id": "6" * 64,
+                        "path": "package/package.json",
+                        "kind": "npm-package-json",
+                        "status": "valid",
+                        "sha256": "7" * 64,
+                        "diagnostics": [],
+                        "unreviewed": "must-not-leak",
+                    }
+                ],
+                "packages": [
+                    {
+                        "manifest_id": "6" * 64,
+                        "ecosystem": "npm",
+                        "canonical_name": "owned-ui",
+                        "purl": "pkg:npm/owned-ui",
+                        "version": "1.0.0",
+                        "requires_runtime": ">=22",
+                        "private": True,
+                    }
+                ],
+                "dependencies": [
+                    {
+                        "manifest_id": "6" * 64,
+                        "ecosystem": "npm",
+                        "canonical_name": "next",
+                        "purl": "pkg:npm/next",
+                        "scope": "runtime",
+                        "declaration": "^15",
+                        "optional": False,
+                    }
+                ],
+                "locked_packages": [],
+                "scripts": [
+                    {
+                        "manifest_id": "6" * 64,
+                        "name": "build",
+                        "target": "next build",
+                    }
+                ],
+                "entry_points": [],
+                "technologies": [
+                    {
+                        "technology": "Next.js",
+                        "category": "frontend-framework",
+                        "basis": "declared-dependency",
+                        "scope": "runtime",
+                        "declaration": "^15",
+                    }
+                ],
+                "truncated": {},
+                "warnings": [],
+                "stop_reason": None,
+                "private_field": "must-not-leak",
+            },
+            "container": {
+                "selected": True,
+                "status": "complete",
+                "counts": {
+                    "images": 1,
+                    "references": 1,
+                    "layers": 1,
+                    "environment_keys": 1,
+                },
+                "images": [
+                    {
+                        "id": "container-image-1",
+                        "layout": "docker-save",
+                        "references": ["example/demo:1.0"],
+                        "image_digest": None,
+                        "digest_basis": "configuration-diff-ids",
+                        "config_digest": "sha256:" + "8" * 64,
+                        "created": "2026-08-03T00:00:00Z",
+                        "platform": {
+                            "architecture": "amd64",
+                            "os": "linux",
+                            "variant": None,
+                            "basis": "configuration",
+                        },
+                        "runtime": {
+                            "entrypoint": ["python3"],
+                            "cmd": ["-m", "demo"],
+                            "env_keys": ["API_TOKEN"],
+                            "working_dir": "/app",
+                            "user": "65532",
+                            "ports": ["8000/tcp"],
+                            "volumes": ["/data"],
+                            "secret": "must-not-leak",
+                        },
+                        "layers": [],
+                    }
+                ],
+                "gaps": ["rootfs-filesystem-not-projected"],
+                "diagnostics": [
+                    {
+                        "code": "command-secret-redacted",
+                        "location": "config.Cmd[1]",
+                        "message": "recognised command value was redacted",
+                    }
+                ],
+                "limits_hit": [],
+                "warnings": [],
+                "stop_reason": None,
+            },
+            "mobile": {
+                "selected": True,
+                "status": "partial",
+                "platform": "ios",
+                "packaging": "ipa",
+                "counts": {
+                    "metadata_documents": 1,
+                    "extensions": 0,
+                    "frameworks": 1,
+                    "native_libraries": 0,
+                    "dex_files": 0,
+                    "android_modules": 0,
+                    "members_skipped": 1,
+                },
+                "application": {
+                    "bundle_id": "dev.example.demo",
+                    "display_name": "Demo",
+                    "version": "2.1.0",
+                    "build_version": "42",
+                    "minimum_os": "17.0",
+                    "executable": "DemoBin",
+                    "url_schemes": ["demo"],
+                    "permissions": {
+                        "usage_description_keys": ["NSCameraUsageDescription"],
+                        "values": "must-not-leak",
+                    },
+                    "ats": {"status": "declared"},
+                    "background_modes": [],
+                },
+                "security": {
+                    "signing": {
+                        "status": "evidence-present",
+                        "validation": "not-performed",
+                    },
+                    "main_executable_encryption": {"status": "unknown"},
+                },
+                "frameworks": [{"path": "Payload/Demo.app/Frameworks/Demo.framework"}],
+                "native_libraries": [],
+                "dex_files": [],
+                "extensions": [],
+                "gaps": ["signature-validity-not-verified"],
+                "limits_hit": ["reported-path-limit"],
+                "skipped_records_omitted": 2,
+                "warnings": [],
+                "stop_reason": "reported-path-limit",
+            },
             "tool_runs": [
                 {
                     "analyzer": "resurgam.static",

@@ -10,7 +10,7 @@ const sidebars: SidebarsConfig = {
         "index",
         {
           type: "link",
-          label: "Live Juice Shop example",
+          label: "Interactive Juice Shop case replay",
           href: "/demo",
         },
         "getting-started",

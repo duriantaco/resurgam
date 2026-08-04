@@ -38,13 +38,23 @@ it only in memory.
 | --- | --- |
 | Overview | What is in this case, by count and type? |
 | Graph | Which entities are connected by evidence-backed relationships? |
-| Artifacts | What bytes and analysis results are attached, and which tools ran? |
+| Artifacts | What bytes and analysis results are attached, which npm/Python, container, or mobile metadata was recovered, which gaps remain, and which tools ran? |
 | Findings | Which analyst or collector claims exist, with what state and evidence? |
 | Evidence | Which observations and immutable tool receipts support the graph? |
 
-Native/Ghidra cases can additionally browse manifest-verified functions,
-imports, strings, call edges, decompilation, CFG blocks, and p-code. Documents
-are paged and bounded; decompilation is capped.
+Package/source cases show bounded manifest, package, dependency, lock, script,
+entry-point, and declared-technology summaries. Container cases show image
+references/platform, declared runtime configuration, layers and explicit gaps.
+Mobile cases show application identity where decoded, component/module counts,
+security-evidence state and missing-analysis gaps. Native/Ghidra cases can
+additionally browse manifest-verified functions, imports, strings, call edges,
+decompilation, CFG blocks, and p-code. Documents are paged and bounded;
+decompilation is capped.
+
+The package summary reports what npm/Python metadata declared. It does not
+assert that a dependency or framework ran, was deployed, or is vulnerable.
+Likewise, container ports/commands and mobile URL schemes/security material are
+shipped metadata or structure, not observed runtime behaviour or validation.
 
 ## Projection, not authority
 

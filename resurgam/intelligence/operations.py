@@ -6,8 +6,10 @@ import dataclasses
 import hashlib
 import math
 import os
+import platform
 import re
 import stat
+import sys
 import tempfile
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
@@ -25,8 +27,15 @@ from resurgam.intelligence.artifacts import (
     inspect_artifact,
 )
 from resurgam.intelligence.analyzers import (
+    ARTIFACT_CONTAINER_INVENTORY,
+    ARTIFACT_DEPENDENCY_INVENTORY,
+    ARTIFACT_MANIFEST_INVENTORY,
+    ARTIFACT_MOBILE_METADATA,
     ARTIFACT_STATIC_INVENTORY,
     ARTIFACT_STRINGS,
+    CONTAINER_INVENTORY_FORMATS,
+    ECOSYSTEM_MANIFEST_FORMATS,
+    MOBILE_METADATA_FORMATS,
     NATIVE_CALL_GRAPH,
     NATIVE_CONTROL_FLOW,
     NATIVE_DECOMPILE,
@@ -39,12 +48,35 @@ from resurgam.intelligence.analyzers import (
 )
 from resurgam.intelligence.case import CaseStore
 from resurgam.intelligence.collectors.base import CollectionBatch
+from resurgam.intelligence.container_images import (
+    CONTAINER_ANALYZER_NAME,
+    ContainerInventoryLimits,
+    ContainerInventoryResult,
+    analyse_container_archive,
+)
 from resurgam.intelligence.decomposition import (
     DecompositionLimits,
     decompose_artifact,
 )
+from resurgam.intelligence.ecosystem_graph import (
+    EcosystemGraphResult,
+    normalise_ecosystem_graph,
+)
+from resurgam.intelligence.ecosystem_manifests import (
+    ECOSYSTEM_ANALYZER_NAME,
+    EcosystemInventoryLimits,
+    EcosystemInventoryResult,
+    analyse_ecosystem_artifact,
+    classify_direct_source_name,
+)
 from resurgam.intelligence.identifiers import normalize_identifier
 from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.mobile_metadata import (
+    MOBILE_METADATA_ANALYZER_NAME,
+    MobileMetadataLimits,
+    MobileMetadataResult,
+    analyse_mobile_artifact,
+)
 from resurgam.intelligence.native_graph import (
     NATIVE_GRAPH_SCHEMA,
     NativeGraphLimits,
@@ -63,6 +95,11 @@ from resurgam.intelligence.reconstruction import (
     ReconstructionRunnerPolicy,
     ReconstructionSchemaInput,
     plan_case_reconstruction as _plan_case_reconstruction,
+)
+from resurgam.intelligence.specialized_graph import (
+    SpecializedGraphResult,
+    normalise_container_graph,
+    normalise_mobile_graph,
 )
 from resurgam.sandbox.config import (
     DEFAULT_GHIDRA_IMAGE,
@@ -228,7 +265,7 @@ def ingest_case_artifact(
     supplied_artifact = ArtifactStore(
         case.root / "artifacts",
         max_artifact_bytes=max_artifact_bytes,
-    ).ingest(source, structural_identification=False)
+    ).ingest(source, structural_identification=True)
     artifact = _canonical_artifact(supplied_artifact)
     entity = artifact_entity(artifact, case_root=case.root)
     timestamp = _render_timestamp((clock or _utc_now)())
@@ -350,10 +387,22 @@ def plan_case_artifact_analysis(
 
     artifact_record = get_case_artifact(case, reference)
     properties = artifact_record["properties"]
+    requested_capabilities = tuple(capabilities)
+    artifact_format = str(properties["format"])
+    if {
+        ARTIFACT_CONTAINER_INVENTORY,
+        ARTIFACT_MOBILE_METADATA,
+    }.intersection(requested_capabilities):
+        source_format_hint = _specialized_source_format_hint(
+            case,
+            artifact_entity_id=str(artifact_record["id"]),
+        )
+        if source_format_hint is not None:
+            artifact_format = str(source_format_hint["format"])
     request = AnalysisRequest(
         artifact_sha256=str(properties["sha256"]),
-        artifact_format=str(properties["format"]),
-        requested_capabilities=tuple(capabilities),
+        artifact_format=artifact_format,
+        requested_capabilities=requested_capabilities,
         explicit_analyzer=explicit_analyzer,
     )
     plan = build_builtin_registry(
@@ -387,6 +436,387 @@ def plan_case_reconstruction(
     )
 
 
+def _ecosystem_implementation_receipt() -> dict[str, Any]:
+    intelligence_root = Path(__file__).resolve().parent
+    components = {
+        "ecosystem_graph.py": _sha256_file(intelligence_root / "ecosystem_graph.py"),
+        "ecosystem_manifests.py": _sha256_file(
+            intelligence_root / "ecosystem_manifests.py"
+        ),
+        "package_identity.py": _sha256_file(intelligence_root / "package_identity.py"),
+        "technology_identity.py": _sha256_file(
+            intelligence_root / "technology_identity.py"
+        ),
+        "model.py": _sha256_file(intelligence_root / "model.py"),
+        "strict_json.py": _sha256_file(intelligence_root.parent / "_json.py"),
+    }
+    runtime = {
+        "implementation": sys.implementation.name,
+        "python_version": platform.python_version(),
+        "cache_tag": sys.implementation.cache_tag,
+    }
+    return {
+        "schema_version": "resurgam.analyzer-implementation-bundle.v2",
+        "sha256": stable_digest({"components": components, "runtime": runtime}),
+        "components": components,
+        "runtime": runtime,
+    }
+
+
+def _profile_implementation_receipt(component_name: str) -> dict[str, Any]:
+    intelligence_root = Path(__file__).resolve().parent
+    components = {
+        component_name: _sha256_file(intelligence_root / component_name),
+        "strict_json.py": _sha256_file(intelligence_root.parent / "_json.py"),
+    }
+    if component_name in {"container_images.py", "mobile_metadata.py"}:
+        components.update(
+            {
+                "specialized_graph.py": _sha256_file(
+                    intelligence_root / "specialized_graph.py"
+                ),
+                "model.py": _sha256_file(intelligence_root / "model.py"),
+            }
+        )
+    runtime = {
+        "implementation": sys.implementation.name,
+        "python_version": platform.python_version(),
+        "cache_tag": sys.implementation.cache_tag,
+    }
+    return {
+        "schema_version": "resurgam.analyzer-implementation-bundle.v2",
+        "sha256": stable_digest({"components": components, "runtime": runtime}),
+        "components": components,
+        "runtime": runtime,
+    }
+
+
+def _prepare_inprocess_profile(
+    *,
+    artifact_sha256: str,
+    artifact_format: str,
+    capability: str,
+    analyzer_name: str,
+    configuration_schema: str,
+    component_name: str,
+    limits: Any,
+    max_output_bytes: int,
+    source_format_hint: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    implementation = _profile_implementation_receipt(component_name)
+    request = AnalysisRequest(
+        artifact_sha256=artifact_sha256,
+        artifact_format=artifact_format,
+        requested_capabilities=(capability,),
+        explicit_analyzer=analyzer_name,
+        limits=AnalysisLimits(
+            timeout_seconds=float(limits.timeout_seconds),
+            max_output_bytes=min(max_output_bytes, 64 * 1024 * 1024),
+            memory_bytes=512 * 1024 * 1024,
+            max_processes=1,
+        ),
+    )
+    registry = build_builtin_registry()
+    plan = registry.plan(request)
+    if plan.status != "ready" or plan.selected_analyzer != analyzer_name:
+        raise ValueError(
+            f"{analyzer_name} analysis route is unavailable: {plan.reason}"
+        )
+    candidate = next(item for item in plan.candidates if item.name == analyzer_name)
+    metadata = next(
+        registration.metadata
+        for registration in registry.analyzers
+        if registration.metadata.name == analyzer_name
+    )
+    configuration = {
+        "schema_version": configuration_schema,
+        "analyzer": analyzer_name,
+        "execution_kind": candidate.execution_kind,
+        "limits": limits.to_dict(),
+        "source_reference": "sha256",
+        "plan_sha256": plan.digest,
+        "analyzer_metadata_sha256": candidate.metadata_sha256,
+        "implementation": implementation,
+        "source_format_hint": source_format_hint,
+    }
+    return {
+        "request": request,
+        "plan": plan,
+        "candidate": candidate,
+        "metadata": metadata,
+        "configuration": configuration,
+        "configuration_sha256": stable_digest(configuration),
+        "implementation": implementation,
+    }
+
+
+def _inprocess_profile_receipt(
+    *,
+    analyzer_name: str,
+    analyzer_version: str,
+    analyzer_metadata_sha256: str,
+    implementation: dict[str, Any],
+    artifact_sha256: str,
+    artifact_format: str,
+    artifact_size: int,
+    request: AnalysisRequest,
+    plan_sha256: str,
+    configuration_sha256: str,
+    semantic_limits_sha256: str,
+    status: str,
+    result_sha256: str,
+    output_manifest_sha256: str,
+    warnings: tuple[str, ...],
+) -> dict[str, Any]:
+    return {
+        "schema_version": "resurgam.in-process-analysis-run.v1",
+        "analyzer": {
+            "name": analyzer_name,
+            "version": analyzer_version,
+            "sha256": implementation["sha256"],
+            "components": implementation["components"],
+            "implementation_schema_version": implementation["schema_version"],
+            "runtime": implementation["runtime"],
+            "metadata_sha256": analyzer_metadata_sha256,
+        },
+        "artifact": {
+            "sha256": artifact_sha256,
+            "format": artifact_format,
+            "size": artifact_size,
+        },
+        "analysis_request_sha256": request.digest,
+        "analysis_plan_sha256": plan_sha256,
+        "configuration_sha256": configuration_sha256,
+        "limits_sha256": request.limits.digest,
+        "semantic_limits_sha256": semantic_limits_sha256,
+        "status": status,
+        "applicable": True,
+        "result_sha256": result_sha256,
+        "output_manifest_sha256": output_manifest_sha256,
+        "isolation": {
+            "backend": "in-process",
+            "isolated": False,
+            "network_disabled": False,
+            "read_only_input": True,
+            "target_code_executed": False,
+            "network_access_performed": False,
+        },
+        "warnings": list(warnings),
+    }
+
+
+def _container_summary(
+    result: ContainerInventoryResult,
+    *,
+    image_limit: int = 16,
+    layer_limit: int = 32,
+) -> dict[str, Any]:
+    images: list[dict[str, Any]] = []
+    layers_truncated = False
+    for image in result.images[:image_limit]:
+        record = image.to_dict()
+        layers = list(record["layers"])
+        layers_truncated = layers_truncated or len(layers) > layer_limit
+        record["layers"] = layers[:layer_limit]
+        record["references"] = list(record["references"][:32])
+        runtime = dict(record["runtime"])
+        for key in ("entrypoint", "cmd", "env_keys", "ports", "volumes"):
+            runtime[key] = list(runtime[key][:64])
+        record["runtime"] = runtime
+        images.append(record)
+    return {
+        "schema_version": "resurgam.container-summary.v1",
+        "status": result.status,
+        "applicable": result.applicable,
+        "counts": result.counts,
+        "layout_version": result.layout_version,
+        "images": images,
+        "gaps": list(result.to_dict()["gaps"]),
+        "diagnostics": [item.to_dict() for item in result.diagnostics[:32]],
+        "limits_hit": list(result.limits_hit),
+        "warnings": [],
+        "stop_reason": result.stop_reason,
+        "truncated": {
+            "images": len(result.images) > image_limit,
+            "layers": layers_truncated,
+        },
+    }
+
+
+def _mobile_summary(
+    result: MobileMetadataResult,
+    *,
+    item_limit: int = 32,
+) -> dict[str, Any]:
+    document = result.to_dict()
+    collections = {
+        key: list(document[key])
+        for key in (
+            "metadata_documents",
+            "extensions",
+            "frameworks",
+            "native_libraries",
+            "dex_files",
+            "android_modules",
+            "skipped",
+        )
+    }
+    return {
+        "schema_version": "resurgam.mobile-summary.v1",
+        "status": result.status,
+        "applicable": result.applicable,
+        "platform": result.platform,
+        "packaging": result.packaging,
+        "counts": result.counts,
+        "application": document["application"],
+        **{key: value[:item_limit] for key, value in collections.items()},
+        "security": document["security"],
+        "gaps": list(result.gaps[:64]),
+        "warnings": list(result.warnings[:32]),
+        "limits_hit": list(result.limits_hit),
+        "skipped_records_omitted": result.skipped_records_omitted,
+        "stop_reason": result.stop_reason,
+        "truncated": {
+            key: len(value) > item_limit for key, value in collections.items()
+        },
+    }
+
+
+def _specialized_normalization_record(
+    graph: SpecializedGraphResult | None,
+    *,
+    configuration_sha256: str | None,
+    unavailable_reason: str,
+) -> dict[str, Any]:
+    if graph is None:
+        return {"selected": False, "reason": unavailable_reason}
+    if configuration_sha256 is None:
+        raise ValueError("specialized graph requires a configuration digest")
+    return {
+        "selected": True,
+        "schema_version": graph.schema_version,
+        "profile": graph.profile,
+        "configuration_sha256": configuration_sha256,
+        "graph_sha256": graph.digest,
+        "counts": {
+            "entities": len(graph.entities),
+            "relationships": len(graph.relationships),
+        },
+        "entity_ids": [item.id for item in graph.entities],
+        "relationship_ids": [item.id for item in graph.relationships],
+        "warnings": list(graph.warnings),
+    }
+
+
+def _ecosystem_direct_manifest_hint(
+    case: CaseStore,
+    *,
+    artifact_entity_id: str,
+    artifact_format: str,
+) -> dict[str, Any] | None:
+    if artifact_format not in {"json", "text"}:
+        return None
+    graph = case.export_graph()
+    linked_evidence = {
+        str(item["evidence_id"])
+        for item in graph["evidence_links"]["entities"]
+        if item["entity_id"] == artifact_entity_id
+    }
+    candidates: list[dict[str, str]] = []
+    for observation in graph["observations"]:
+        if (
+            observation["id"] not in linked_evidence
+            or observation["collector"] != "artifact.supplied"
+        ):
+            continue
+        source_name = observation["properties"].get("source_name")
+        if not isinstance(source_name, str):
+            continue
+        kind = classify_direct_source_name(source_name)
+        if kind is None:
+            continue
+        candidates.append(
+            {
+                "kind": kind,
+                "source_name": source_name,
+                "evidence_id": str(observation["id"]),
+            }
+        )
+    candidates.sort(
+        key=lambda item: (item["kind"], item["source_name"], item["evidence_id"])
+    )
+    kinds = sorted({item["kind"] for item in candidates})
+    selected_kind = kinds[0] if len(kinds) == 1 else None
+    return {
+        "schema_version": "resurgam.direct-manifest-hint.v1",
+        "status": (
+            "selected"
+            if selected_kind is not None
+            else "ambiguous"
+            if kinds
+            else "unavailable"
+        ),
+        "kind": selected_kind,
+        "candidate_kinds": kinds,
+        "sources": candidates[:32],
+        "truncated": len(candidates) > 32,
+    }
+
+
+def _specialized_source_format_hint(
+    case: CaseStore,
+    *,
+    artifact_entity_id: str,
+) -> dict[str, Any] | None:
+    supported = frozenset({*CONTAINER_INVENTORY_FORMATS, *MOBILE_METADATA_FORMATS})
+    graph = case.export_graph()
+    linked_evidence = {
+        str(item["evidence_id"])
+        for item in graph["evidence_links"]["entities"]
+        if item["entity_id"] == artifact_entity_id
+    }
+    candidates: list[dict[str, str]] = []
+    for observation in graph["observations"]:
+        if (
+            observation["id"] not in linked_evidence
+            or observation["collector"] != "artifact.supplied"
+        ):
+            continue
+        properties = observation.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        identification = properties.get("identification")
+        if not isinstance(identification, dict):
+            continue
+        detected = identification.get("format")
+        if detected not in supported:
+            continue
+        candidates.append(
+            {
+                "format": str(detected),
+                "evidence_id": str(observation["id"]),
+            }
+        )
+    formats = sorted({item["format"] for item in candidates})
+    if len(formats) > 1:
+        raise ValueError(
+            "supplied artifact evidence has conflicting specialized formats: "
+            + ", ".join(formats)
+        )
+    if not formats:
+        return None
+    return {
+        "schema_version": "resurgam.specialized-format-hint.v1",
+        "status": "selected",
+        "format": formats[0],
+        "sources": sorted(
+            candidates,
+            key=lambda item: (item["format"], item["evidence_id"]),
+        )[:32],
+        "truncated": len(candidates) > 32,
+    }
+
+
 def analyse_case_artifact(
     case: CaseStore,
     reference: str,
@@ -397,6 +827,9 @@ def analyse_case_artifact(
     ghidra_image: str = DEFAULT_GHIDRA_IMAGE,
     output_limits: AnalysisOutputLimits | None = None,
     native_graph_limits: NativeGraphLimits | None = None,
+    ecosystem_limits: EcosystemInventoryLimits | None = None,
+    container_limits: ContainerInventoryLimits | None = None,
+    mobile_limits: MobileMetadataLimits | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> dict[str, Any]:
     """Run typed analysis and publish receipt-bound output and graph facts."""
@@ -407,6 +840,26 @@ def analyse_case_artifact(
         raise ValueError("case artifact has an invalid stored digest")
     stored = ArtifactStore(case.root / "artifacts").resolve(digest)
     artifact_format = str(artifact_record["properties"]["format"])
+    ecosystem_direct_hint = _ecosystem_direct_manifest_hint(
+        case,
+        artifact_entity_id=str(artifact_record["id"]),
+        artifact_format=artifact_format,
+    )
+    direct_manifest_kind = (
+        str(ecosystem_direct_hint["kind"])
+        if ecosystem_direct_hint is not None
+        and isinstance(ecosystem_direct_hint.get("kind"), str)
+        else None
+    )
+    specialized_format_hint = _specialized_source_format_hint(
+        case,
+        artifact_entity_id=str(artifact_record["id"]),
+    )
+    specialized_format = (
+        str(specialized_format_hint["format"])
+        if specialized_format_hint is not None
+        else artifact_format
+    )
     selected_ghidra = bool(ghidra)
     store = AnalysisStore(case.root / "analysis", limits=output_limits)
     graph_limits = native_graph_limits or NativeGraphLimits()
@@ -485,9 +938,112 @@ def analyse_case_artifact(
         "selected": graph_enabled,
         "limits": graph_limits.to_dict(),
     }
+    selected_ecosystem_limits = ecosystem_limits or EcosystemInventoryLimits()
+    if not isinstance(selected_ecosystem_limits, EcosystemInventoryLimits):
+        raise TypeError("ecosystem_limits must be EcosystemInventoryLimits")
+    ecosystem_enabled = artifact_format in ECOSYSTEM_MANIFEST_FORMATS
+    ecosystem_request: AnalysisRequest | None = None
+    ecosystem_plan = None
+    ecosystem_candidate = None
+    ecosystem_metadata = None
+    ecosystem_configuration: dict[str, Any] | None = None
+    ecosystem_configuration_sha256: str | None = None
+    ecosystem_implementation: dict[str, Any] | None = None
+    if ecosystem_enabled:
+        ecosystem_implementation = _ecosystem_implementation_receipt()
+        ecosystem_analysis_limits = AnalysisLimits(
+            timeout_seconds=selected_ecosystem_limits.timeout_seconds,
+            max_output_bytes=min(store.limits.max_total_bytes, 64 * 1024 * 1024),
+            memory_bytes=512 * 1024 * 1024,
+            max_processes=1,
+        )
+        ecosystem_request = AnalysisRequest(
+            artifact_sha256=digest,
+            artifact_format=artifact_format,
+            requested_capabilities=(
+                ARTIFACT_MANIFEST_INVENTORY,
+                ARTIFACT_DEPENDENCY_INVENTORY,
+            ),
+            explicit_analyzer=ECOSYSTEM_ANALYZER_NAME,
+            limits=ecosystem_analysis_limits,
+        )
+        ecosystem_registry = build_builtin_registry()
+        ecosystem_plan = ecosystem_registry.plan(ecosystem_request)
+        if (
+            ecosystem_plan.status != "ready"
+            or ecosystem_plan.selected_analyzer != ECOSYSTEM_ANALYZER_NAME
+        ):
+            raise ValueError(
+                "ecosystem manifest analysis route is unavailable: "
+                f"{ecosystem_plan.reason}"
+            )
+        ecosystem_candidate = next(
+            candidate
+            for candidate in ecosystem_plan.candidates
+            if candidate.name == ECOSYSTEM_ANALYZER_NAME
+        )
+        ecosystem_metadata = next(
+            registration.metadata
+            for registration in ecosystem_registry.analyzers
+            if registration.metadata.name == ECOSYSTEM_ANALYZER_NAME
+        )
+        ecosystem_configuration = {
+            "schema_version": "resurgam.ecosystem-configuration.v1",
+            "analyzer": ECOSYSTEM_ANALYZER_NAME,
+            "execution_kind": ecosystem_candidate.execution_kind,
+            "limits": selected_ecosystem_limits.to_dict(),
+            "source_reference": "sha256",
+            "plan_sha256": ecosystem_plan.digest,
+            "analyzer_metadata_sha256": ecosystem_candidate.metadata_sha256,
+            "direct_manifest_hint": ecosystem_direct_hint,
+            "implementation": ecosystem_implementation,
+        }
+        ecosystem_configuration_sha256 = stable_digest(ecosystem_configuration)
+
+    selected_container_limits = container_limits or ContainerInventoryLimits()
+    if not isinstance(selected_container_limits, ContainerInventoryLimits):
+        raise TypeError("container_limits must be ContainerInventoryLimits")
+    container_enabled = specialized_format in CONTAINER_INVENTORY_FORMATS
+    container_profile = (
+        _prepare_inprocess_profile(
+            artifact_sha256=digest,
+            artifact_format=specialized_format,
+            capability=ARTIFACT_CONTAINER_INVENTORY,
+            analyzer_name=CONTAINER_ANALYZER_NAME,
+            configuration_schema="resurgam.container-configuration.v1",
+            component_name="container_images.py",
+            limits=selected_container_limits,
+            max_output_bytes=store.limits.max_total_bytes,
+            source_format_hint=specialized_format_hint,
+        )
+        if container_enabled
+        else None
+    )
+    selected_mobile_limits = mobile_limits or MobileMetadataLimits()
+    if not isinstance(selected_mobile_limits, MobileMetadataLimits):
+        raise TypeError("mobile_limits must be MobileMetadataLimits")
+    mobile_enabled = specialized_format in MOBILE_METADATA_FORMATS
+    mobile_profile = (
+        _prepare_inprocess_profile(
+            artifact_sha256=digest,
+            artifact_format=specialized_format,
+            capability=ARTIFACT_MOBILE_METADATA,
+            analyzer_name=MOBILE_METADATA_ANALYZER_NAME,
+            configuration_schema="resurgam.mobile-configuration.v1",
+            component_name="mobile_metadata.py",
+            limits=selected_mobile_limits,
+            max_output_bytes=store.limits.max_total_bytes,
+            source_format_hint=specialized_format_hint,
+        )
+        if mobile_enabled
+        else None
+    )
 
     with store.stage() as stage:
         static_root = stage / "static"
+        ecosystem_root = stage / "ecosystem"
+        container_root = stage / "container"
+        mobile_root = stage / "mobile"
         ghidra_root = stage / "ghidra"
         receipts_root = stage / "receipts"
         receipts_root.mkdir()
@@ -624,6 +1180,365 @@ def analyse_case_artifact(
             tool_sha256=static_tool_sha256,
             warnings=static_warnings,
         )
+
+        ecosystem_inventory: EcosystemInventoryResult | None = None
+        ecosystem_analysis_result: AnalysisResult | None = None
+        ecosystem_manifest = None
+        ecosystem_record: dict[str, Any] = {
+            "selected": False,
+            "reason": "artifact format is outside the ecosystem manifest route",
+        }
+        if ecosystem_enabled:
+            assert ecosystem_request is not None
+            assert ecosystem_plan is not None
+            assert ecosystem_candidate is not None
+            assert ecosystem_metadata is not None
+            assert ecosystem_configuration is not None
+            assert ecosystem_configuration_sha256 is not None
+            assert ecosystem_implementation is not None
+            ecosystem_inventory = analyse_ecosystem_artifact(
+                stored,
+                artifact_sha256=digest,
+                artifact_format=specialized_format,
+                direct_manifest_kind=direct_manifest_kind,
+                limits=selected_ecosystem_limits,
+            )
+            ecosystem_root.mkdir()
+            write_json(
+                ecosystem_root / "manifest-inventory.json",
+                ecosystem_inventory.to_dict(),
+            )
+            ecosystem_manifest = store.manifest(ecosystem_root)
+            ecosystem_tool_sha256 = str(ecosystem_implementation["sha256"])
+            ecosystem_warnings = tuple(
+                dict.fromkeys(
+                    (
+                        *ecosystem_inventory.warnings,
+                        *(
+                            (ecosystem_inventory.stop_reason,)
+                            if ecosystem_inventory.stop_reason is not None
+                            else ()
+                        ),
+                    )
+                )
+            )
+            ecosystem_receipt = {
+                "schema_version": "resurgam.in-process-analysis-run.v1",
+                "analyzer": {
+                    "name": ECOSYSTEM_ANALYZER_NAME,
+                    "version": ecosystem_candidate.version,
+                    "sha256": ecosystem_tool_sha256,
+                    "components": ecosystem_implementation["components"],
+                    "implementation_schema_version": ecosystem_implementation[
+                        "schema_version"
+                    ],
+                    "runtime": ecosystem_implementation["runtime"],
+                    "metadata_sha256": ecosystem_candidate.metadata_sha256,
+                },
+                "artifact": {
+                    "sha256": digest,
+                    "format": artifact_format,
+                    "size": stored.stat().st_size,
+                },
+                "analysis_request_sha256": ecosystem_request.digest,
+                "analysis_plan_sha256": ecosystem_plan.digest,
+                "configuration_sha256": ecosystem_configuration_sha256,
+                "limits_sha256": ecosystem_request.limits.digest,
+                "status": ecosystem_inventory.status,
+                "applicable": ecosystem_inventory.applicable,
+                "result_sha256": ecosystem_inventory.digest,
+                "output_manifest_sha256": ecosystem_manifest.digest,
+                "isolation": {
+                    "backend": "in-process",
+                    "isolated": False,
+                    "network_disabled": False,
+                    "read_only_input": True,
+                    "package_code_executed": False,
+                },
+                "warnings": list(ecosystem_warnings),
+            }
+            ecosystem_receipt_sha256 = stable_digest(ecosystem_receipt)
+            ecosystem_receipt_relative = Path("receipts") / "ecosystem.json"
+            write_json(stage / ecosystem_receipt_relative, ecosystem_receipt)
+            tool_runs.append(
+                {
+                    "analyzer": ECOSYSTEM_ANALYZER_NAME,
+                    "execution_kind": ecosystem_candidate.execution_kind,
+                    "receipt_sha256": ecosystem_receipt_sha256,
+                    "receipt_path": ecosystem_receipt_relative.as_posix(),
+                    "output_root": "ecosystem",
+                    "output_manifest_sha256": ecosystem_manifest.digest,
+                    "request": ecosystem_request.to_dict(),
+                    "plan": ecosystem_plan.to_dict(),
+                    "analyzer_metadata": ecosystem_metadata.to_dict(),
+                    "receipt": ecosystem_receipt,
+                }
+            )
+            completed_ecosystem_capabilities: tuple[str, ...]
+            if ecosystem_inventory.status == "complete":
+                completed_ecosystem_capabilities = (
+                    ARTIFACT_MANIFEST_INVENTORY,
+                    ARTIFACT_DEPENDENCY_INVENTORY,
+                )
+            elif any(
+                manifest["status"] == "valid"
+                for manifest in ecosystem_inventory.manifests
+            ):
+                completed_ecosystem_capabilities = (ARTIFACT_MANIFEST_INVENTORY,)
+            else:
+                completed_ecosystem_capabilities = ()
+            ecosystem_analysis_result = AnalysisResult(
+                request_digest=ecosystem_request.digest,
+                artifact_sha256=digest,
+                artifact_format=specialized_format,
+                analyzer_name=ECOSYSTEM_ANALYZER_NAME,
+                analyzer_version=ecosystem_candidate.version,
+                requested_capabilities=ecosystem_request.requested_capabilities,
+                completed_capabilities=completed_ecosystem_capabilities,
+                status=ecosystem_inventory.status,
+                configuration_sha256=ecosystem_configuration_sha256,
+                limits_sha256=ecosystem_request.limits.digest,
+                output_sha256=(
+                    ecosystem_manifest.digest
+                    if ecosystem_inventory.status != "failed"
+                    else None
+                ),
+                tool_sha256=ecosystem_tool_sha256,
+                reason=(
+                    None
+                    if ecosystem_inventory.status == "complete"
+                    else ecosystem_inventory.stop_reason
+                    or "one or more manifests were not fully parsed"
+                ),
+                warnings=ecosystem_warnings,
+            )
+            ecosystem_record = {
+                "selected": True,
+                "analyzer": {
+                    "name": ECOSYSTEM_ANALYZER_NAME,
+                    "version": ecosystem_candidate.version,
+                },
+                "receipt_sha256": ecosystem_receipt_sha256,
+                "output_root": "ecosystem",
+                **ecosystem_inventory.summary(),
+            }
+
+        container_inventory: ContainerInventoryResult | None = None
+        container_analysis_result: AnalysisResult | None = None
+        container_record: dict[str, Any] = {
+            "selected": False,
+            "reason": "artifact format is outside the container metadata route",
+        }
+        if container_profile is not None:
+            container_inventory = analyse_container_archive(
+                stored,
+                artifact_sha256=digest,
+                artifact_format=specialized_format,
+                limits=selected_container_limits,
+            )
+            container_root.mkdir()
+            write_json(container_root / "inventory.json", container_inventory.to_dict())
+            container_manifest = store.manifest(container_root)
+            container_request = container_profile["request"]
+            container_plan = container_profile["plan"]
+            container_candidate = container_profile["candidate"]
+            container_metadata = container_profile["metadata"]
+            container_implementation = container_profile["implementation"]
+            container_warnings = tuple(
+                dict.fromkeys(
+                    (
+                        *(
+                            f"{item.code}: {item.message}"
+                            for item in container_inventory.diagnostics[:32]
+                        ),
+                        *(
+                            (container_inventory.stop_reason,)
+                            if container_inventory.stop_reason is not None
+                            else ()
+                        ),
+                    )
+                )
+            )
+            container_receipt = _inprocess_profile_receipt(
+                analyzer_name=CONTAINER_ANALYZER_NAME,
+                analyzer_version=container_candidate.version,
+                analyzer_metadata_sha256=container_candidate.metadata_sha256,
+                implementation=container_implementation,
+                artifact_sha256=digest,
+                artifact_format=artifact_format,
+                artifact_size=stored.stat().st_size,
+                request=container_request,
+                plan_sha256=container_plan.digest,
+                configuration_sha256=container_profile["configuration_sha256"],
+                semantic_limits_sha256=selected_container_limits.digest,
+                status=container_inventory.status,
+                result_sha256=container_inventory.digest,
+                output_manifest_sha256=container_manifest.digest,
+                warnings=container_warnings,
+            )
+            container_receipt_sha256 = stable_digest(container_receipt)
+            container_receipt_relative = Path("receipts") / "container.json"
+            write_json(stage / container_receipt_relative, container_receipt)
+            tool_runs.append(
+                {
+                    "analyzer": CONTAINER_ANALYZER_NAME,
+                    "execution_kind": container_candidate.execution_kind,
+                    "receipt_sha256": container_receipt_sha256,
+                    "receipt_path": container_receipt_relative.as_posix(),
+                    "output_root": "container",
+                    "output_manifest_sha256": container_manifest.digest,
+                    "request": container_request.to_dict(),
+                    "plan": container_plan.to_dict(),
+                    "analyzer_metadata": container_metadata.to_dict(),
+                    "receipt": container_receipt,
+                }
+            )
+            container_analysis_result = AnalysisResult(
+                request_digest=container_request.digest,
+                artifact_sha256=digest,
+                artifact_format=artifact_format,
+                analyzer_name=CONTAINER_ANALYZER_NAME,
+                analyzer_version=container_candidate.version,
+                requested_capabilities=container_request.requested_capabilities,
+                completed_capabilities=(
+                    (ARTIFACT_CONTAINER_INVENTORY,)
+                    if container_inventory.status != "failed"
+                    else ()
+                ),
+                status=container_inventory.status,
+                configuration_sha256=container_profile["configuration_sha256"],
+                limits_sha256=container_request.limits.digest,
+                output_sha256=(
+                    container_manifest.digest
+                    if container_inventory.status != "failed"
+                    else None
+                ),
+                tool_sha256=container_implementation["sha256"],
+                reason=(
+                    None
+                    if container_inventory.status == "complete"
+                    else container_inventory.stop_reason
+                    or "container metadata was incomplete"
+                ),
+                warnings=container_warnings,
+            )
+            container_record = {
+                "selected": True,
+                "analyzer": {
+                    "name": CONTAINER_ANALYZER_NAME,
+                    "version": container_candidate.version,
+                },
+                "receipt_sha256": container_receipt_sha256,
+                "output_root": "container",
+                **_container_summary(container_inventory),
+            }
+
+        mobile_inventory: MobileMetadataResult | None = None
+        mobile_analysis_result: AnalysisResult | None = None
+        mobile_record: dict[str, Any] = {
+            "selected": False,
+            "reason": "artifact format is outside the mobile metadata route",
+        }
+        if mobile_profile is not None:
+            mobile_inventory = analyse_mobile_artifact(
+                stored,
+                artifact_sha256=digest,
+                artifact_format=specialized_format,
+                limits=selected_mobile_limits,
+            )
+            mobile_root.mkdir()
+            write_json(mobile_root / "metadata.json", mobile_inventory.to_dict())
+            mobile_manifest = store.manifest(mobile_root)
+            mobile_request = mobile_profile["request"]
+            mobile_plan = mobile_profile["plan"]
+            mobile_candidate = mobile_profile["candidate"]
+            mobile_metadata = mobile_profile["metadata"]
+            mobile_implementation = mobile_profile["implementation"]
+            mobile_warnings = tuple(
+                dict.fromkeys(
+                    (
+                        *mobile_inventory.warnings,
+                        *(
+                            (mobile_inventory.stop_reason,)
+                            if mobile_inventory.stop_reason is not None
+                            else ()
+                        ),
+                    )
+                )
+            )
+            mobile_receipt = _inprocess_profile_receipt(
+                analyzer_name=MOBILE_METADATA_ANALYZER_NAME,
+                analyzer_version=mobile_candidate.version,
+                analyzer_metadata_sha256=mobile_candidate.metadata_sha256,
+                implementation=mobile_implementation,
+                artifact_sha256=digest,
+                artifact_format=specialized_format,
+                artifact_size=stored.stat().st_size,
+                request=mobile_request,
+                plan_sha256=mobile_plan.digest,
+                configuration_sha256=mobile_profile["configuration_sha256"],
+                semantic_limits_sha256=selected_mobile_limits.digest,
+                status=mobile_inventory.status,
+                result_sha256=mobile_inventory.digest,
+                output_manifest_sha256=mobile_manifest.digest,
+                warnings=mobile_warnings,
+            )
+            mobile_receipt_sha256 = stable_digest(mobile_receipt)
+            mobile_receipt_relative = Path("receipts") / "mobile.json"
+            write_json(stage / mobile_receipt_relative, mobile_receipt)
+            tool_runs.append(
+                {
+                    "analyzer": MOBILE_METADATA_ANALYZER_NAME,
+                    "execution_kind": mobile_candidate.execution_kind,
+                    "receipt_sha256": mobile_receipt_sha256,
+                    "receipt_path": mobile_receipt_relative.as_posix(),
+                    "output_root": "mobile",
+                    "output_manifest_sha256": mobile_manifest.digest,
+                    "request": mobile_request.to_dict(),
+                    "plan": mobile_plan.to_dict(),
+                    "analyzer_metadata": mobile_metadata.to_dict(),
+                    "receipt": mobile_receipt,
+                }
+            )
+            mobile_analysis_result = AnalysisResult(
+                request_digest=mobile_request.digest,
+                artifact_sha256=digest,
+                artifact_format=specialized_format,
+                analyzer_name=MOBILE_METADATA_ANALYZER_NAME,
+                analyzer_version=mobile_candidate.version,
+                requested_capabilities=mobile_request.requested_capabilities,
+                completed_capabilities=(
+                    (ARTIFACT_MOBILE_METADATA,)
+                    if mobile_inventory.status != "failed"
+                    else ()
+                ),
+                status=mobile_inventory.status,
+                configuration_sha256=mobile_profile["configuration_sha256"],
+                limits_sha256=mobile_request.limits.digest,
+                output_sha256=(
+                    mobile_manifest.digest
+                    if mobile_inventory.status != "failed"
+                    else None
+                ),
+                tool_sha256=mobile_implementation["sha256"],
+                reason=(
+                    None
+                    if mobile_inventory.status == "complete"
+                    else mobile_inventory.stop_reason
+                    or "mobile metadata was incomplete"
+                ),
+                warnings=mobile_warnings,
+            )
+            mobile_record = {
+                "selected": True,
+                "analyzer": {
+                    "name": MOBILE_METADATA_ANALYZER_NAME,
+                    "version": mobile_candidate.version,
+                },
+                "receipt_sha256": mobile_receipt_sha256,
+                "output_root": "mobile",
+                **_mobile_summary(mobile_inventory),
+            }
 
         ghidra_record: dict[str, Any] = {
             "selected": False,
@@ -864,17 +1779,32 @@ def analyse_case_artifact(
 
         manifest = store.manifest(stage)
         analyzer_results = [static_result.to_dict()]
+        if ecosystem_analysis_result is not None:
+            analyzer_results.append(ecosystem_analysis_result.to_dict())
+        if container_analysis_result is not None:
+            analyzer_results.append(container_analysis_result.to_dict())
+        if mobile_analysis_result is not None:
+            analyzer_results.append(mobile_analysis_result.to_dict())
         if ghidra_analysis_result is not None:
             analyzer_results.append(ghidra_analysis_result.to_dict())
         combined_configuration = {
-            "schema_version": "resurgam.artifact-analysis-configuration.v2",
+            "schema_version": "resurgam.artifact-analysis-configuration.v4",
             "static": static_configuration,
+            "ecosystem": ecosystem_configuration,
+            "container": (
+                container_profile["configuration"]
+                if container_profile is not None
+                else None
+            ),
+            "mobile": (
+                mobile_profile["configuration"] if mobile_profile is not None else None
+            ),
             "ghidra": ghidra_configuration,
             "native_graph": graph_configuration,
             "output_limits": store.limits.to_dict(),
         }
         stable_result = {
-            "schema_version": "resurgam.artifact-analysis.v3",
+            "schema_version": "resurgam.artifact-analysis.v5",
             "artifact": {
                 "sha256": digest,
                 "detected_format": artifact_format,
@@ -882,6 +1812,9 @@ def analyse_case_artifact(
             "configuration_sha256": stable_digest(combined_configuration),
             "configuration": combined_configuration,
             "inventory": report_record,
+            "ecosystem": ecosystem_record,
+            "container": container_record,
+            "mobile": mobile_record,
             "ghidra": ghidra_record,
             "analyzer_results": analyzer_results,
             "tool_runs": tool_runs,
@@ -905,6 +1838,9 @@ def analyse_case_artifact(
                 "configuration_sha256": stable_result["configuration_sha256"],
                 "output_sha256": manifest.digest,
                 "inventory": report_record,
+                "ecosystem": ecosystem_record,
+                "container": container_record,
+                "mobile": mobile_record,
                 "ghidra": ghidra_record,
                 "analyzer_results": analyzer_results,
                 "tool_runs": tool_runs,
@@ -920,6 +1856,43 @@ def analyse_case_artifact(
                 "engine": "resurgam.artifact-analysis",
                 "result_sha256": result_digest,
             },
+        )
+
+        ecosystem_graph: EcosystemGraphResult | None = None
+        if ecosystem_inventory is not None:
+            ecosystem_graph = normalise_ecosystem_graph(
+                ecosystem_inventory,
+                artifact_entity_id=str(artifact_record["id"]),
+            )
+
+        container_graph: SpecializedGraphResult | None = None
+        if container_inventory is not None:
+            container_graph = normalise_container_graph(
+                container_inventory,
+                artifact_entity_id=str(artifact_record["id"]),
+            )
+        mobile_graph: SpecializedGraphResult | None = None
+        if mobile_inventory is not None:
+            mobile_graph = normalise_mobile_graph(
+                mobile_inventory,
+                artifact_entity_id=str(artifact_record["id"]),
+            )
+        specialized_graphs = tuple(
+            item for item in (container_graph, mobile_graph) if item is not None
+        )
+        specialized_entities = tuple(
+            {
+                entity.id: entity
+                for profile_graph in specialized_graphs
+                for entity in profile_graph.entities
+            }.values()
+        )
+        specialized_relationships = tuple(
+            {
+                item.id: item
+                for profile_graph in specialized_graphs
+                for item in profile_graph.relationships
+            }.values()
         )
 
         native_graph: NativeGraphResult | None = None
@@ -992,18 +1965,59 @@ def analyse_case_artifact(
                 "reason": "artifact format is outside the native graph route",
             }
         )
+        ecosystem_normalization = (
+            {
+                "selected": True,
+                "schema_version": "resurgam.ecosystem-graph.v1",
+                "configuration_sha256": ecosystem_configuration_sha256,
+                "graph_sha256": ecosystem_graph.digest,
+                "counts": {
+                    "entities": len(ecosystem_graph.entities),
+                    "relationships": len(ecosystem_graph.relationships),
+                },
+                "entity_ids": [entity.id for entity in ecosystem_graph.entities],
+                "relationship_ids": [item.id for item in ecosystem_graph.relationships],
+                "warnings": list(ecosystem_graph.warnings),
+            }
+            if ecosystem_graph is not None
+            else {
+                "selected": False,
+                "reason": "artifact format is outside the ecosystem graph route",
+            }
+        )
+        container_normalization = _specialized_normalization_record(
+            container_graph,
+            configuration_sha256=(
+                container_profile["configuration_sha256"]
+                if container_profile is not None
+                else None
+            ),
+            unavailable_reason="artifact format is outside the container graph route",
+        )
+        mobile_normalization = _specialized_normalization_record(
+            mobile_graph,
+            configuration_sha256=(
+                mobile_profile["configuration_sha256"]
+                if mobile_profile is not None
+                else None
+            ),
+            unavailable_reason="artifact format is outside the mobile graph route",
+        )
         run_receipt = {
-            "schema_version": "resurgam.artifact-analysis-run.v2",
+            "schema_version": "resurgam.artifact-analysis-run.v4",
             "result_sha256": result_digest,
             "result": stable_result,
             "normalization": normalization,
+            "ecosystem_normalization": ecosystem_normalization,
+            "container_normalization": container_normalization,
+            "mobile_normalization": mobile_normalization,
             "diagnostics": {"ghidra": ghidra_diagnostics},
         }
         analysis_payload = (canonical_json(run_receipt) + "\n").encode("utf-8")
         payload_digest = hashlib.sha256(analysis_payload).hexdigest()
         observation = Observation(
             collector="analysis.artifact",
-            version="3",
+            version="5",
             mode="derived",
             source_uri=f"sha256:{digest}",
             retrieved_at=_render_timestamp((clock or _utc_now)()),
@@ -1014,6 +2028,12 @@ def analyse_case_artifact(
                 "output_sha256": manifest.digest,
                 "ghidra_selected": selected_ghidra,
                 "native_graph_selected": native_graph is not None,
+                "ecosystem_selected": ecosystem_inventory is not None,
+                "ecosystem_graph_selected": ecosystem_graph is not None,
+                "container_selected": container_inventory is not None,
+                "mobile_selected": mobile_inventory is not None,
+                "container_graph_selected": container_graph is not None,
+                "mobile_graph_selected": mobile_graph is not None,
                 "tool_run_receipts": [item["receipt_sha256"] for item in tool_runs],
             },
         )
@@ -1035,26 +2055,56 @@ def analyse_case_artifact(
                         payload=analysis_payload,
                     )
                     case.add_entity(analysis_entity)
+                    for entity in (
+                        () if ecosystem_graph is None else ecosystem_graph.entities
+                    ):
+                        case.add_entity(entity)
                     for entity in () if native_graph is None else native_graph.entities:
+                        case.add_entity(entity)
+                    for entity in specialized_entities:
                         case.add_entity(entity)
                     case.add_observation(observation)
                     case.add_relationship(relationship)
+                    for ecosystem_relationship in (
+                        () if ecosystem_graph is None else ecosystem_graph.relationships
+                    ):
+                        case.add_relationship(ecosystem_relationship)
                     for native_relationship in (
                         () if native_graph is None else native_graph.relationships
                     ):
                         case.add_relationship(native_relationship)
+                    for specialized_relationship in specialized_relationships:
+                        case.add_relationship(specialized_relationship)
                     case.link_entity_evidence(analysis_entity.id, observation.id)
+                    for entity in (
+                        () if ecosystem_graph is None else ecosystem_graph.entities
+                    ):
+                        case.link_entity_evidence(entity.id, observation.id)
                     for entity in () if native_graph is None else native_graph.entities:
+                        case.link_entity_evidence(entity.id, observation.id)
+                    for entity in specialized_entities:
                         case.link_entity_evidence(entity.id, observation.id)
                     case.link_relationship_evidence(
                         relationship.id,
                         observation.id,
                     )
+                    for ecosystem_relationship in (
+                        () if ecosystem_graph is None else ecosystem_graph.relationships
+                    ):
+                        case.link_relationship_evidence(
+                            ecosystem_relationship.id,
+                            observation.id,
+                        )
                     for native_relationship in (
                         () if native_graph is None else native_graph.relationships
                     ):
                         case.link_relationship_evidence(
                             native_relationship.id,
+                            observation.id,
+                        )
+                    for specialized_relationship in specialized_relationships:
+                        case.link_relationship_evidence(
+                            specialized_relationship.id,
                             observation.id,
                         )
             except BaseException:
@@ -1079,8 +2129,14 @@ def analyse_case_artifact(
             "result_sha256": result_digest,
             "output_sha256": manifest.digest,
             "ghidra": ghidra_record,
+            "ecosystem": ecosystem_record,
+            "container": container_record,
+            "mobile": mobile_record,
             "tool_runs": tool_runs,
             "normalization": normalization,
+            "ecosystem_normalization": ecosystem_normalization,
+            "container_normalization": container_normalization,
+            "mobile_normalization": mobile_normalization,
         }
 
 

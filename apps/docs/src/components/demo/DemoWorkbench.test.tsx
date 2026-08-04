@@ -17,7 +17,7 @@ describe("DemoWorkbench", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens with an understandable, confidence-labelled public investigation", () => {
+  it("opens with an analyst result, scoped inputs, and explicit limits", () => {
     const { container } = render(<DemoWorkbench investigation={juiceShopCase} />);
 
     expect(
@@ -25,71 +25,98 @@ describe("DemoWorkbench", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
-        name: /what can public delivery evidence and a github-generated archive for an official tag establish about owasp juice shop/i,
+        name: "OWASP Juice Shop v20.1.1 public software surface",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("juice-shop.github.io")).toBeInTheDocument();
     expect(
-      screen.getByText(/emitted no technology inference and no vulnerability finding/i),
+      screen.getByRole("heading", {
+        name: /accept as a reproducible public-surface and artifact-inventory baseline/i,
+      }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Case: juice-shop-public")).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Web surface" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    const webTab = screen.getByRole("tab", { name: "Web surface" });
-    webTab.focus();
-    fireEvent.keyDown(webTab, { key: "ArrowRight" });
-    const releaseTab = screen.getByRole("tab", {
-      name: "Release & source archive",
-    });
-    expect(releaseTab).toHaveFocus();
-    expect(releaseTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(releaseTab, { key: "Home" });
+    expect(
+      screen.getByRole("heading", {
+        name: "Three inputs. Three bounded tool routes.",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Direct target HTTPS request and TLS probe: yes"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Third-party API request: yes")).toBeInTheDocument();
+    expect(screen.getByText("Analysis network access: none")).toBeInTheDocument();
+    expect(screen.getByText("4", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("18", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("1,274", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByText("Scoped baseline retained")).toBeInTheDocument();
+
+    const briefTab = screen.getByRole("tab", { name: /analyst brief/i });
+    expect(briefTab).toHaveAttribute("aria-selected", "true");
+    expect(
+      screen.getByRole("heading", {
+        name: "What did the analyst actually learn?",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        name: "Vulnerability applicability or exploitability",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("No analysis receipt exists")).toHaveLength(3);
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "3,066 entities" }),
+    ).not.toBeInTheDocument();
+
+    for (const tab of screen.getAllByRole("tab")) {
+      const panelId = tab.getAttribute("aria-controls");
+      expect(panelId).not.toBeNull();
+      expect(document.getElementById(panelId as string)).toHaveAttribute(
+        "role",
+        "tabpanel",
+      );
+    }
+
+    briefTab.focus();
+    fireEvent.keyDown(briefTab, { key: "ArrowRight" });
+    const webTab = screen.getByRole("tab", { name: /web surface/i });
     expect(webTab).toHaveFocus();
     expect(webTab).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("HTTP 200")).toBeInTheDocument();
-    expect(screen.getAllByText("Observed")).not.toHaveLength(0);
-    expect(screen.queryByText("Inferred")).not.toBeInTheDocument();
-    expect(screen.getByText("Not proven")).toBeInTheDocument();
-    expect(
-      screen.getByText(/no framework or platform technology signal met/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/resurgam emitted zero findings in this case/i),
-    ).toBeInTheDocument();
+    fireEvent.keyDown(webTab, { key: "Home" });
+    expect(briefTab).toHaveFocus();
+    expect(briefTab).toHaveAttribute("aria-selected", "true");
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("follows a displayed claim to the exact supporting evidence receipt", () => {
+  it("follows an assessment to the exact supporting receipt", () => {
     render(<DemoWorkbench investigation={juiceShopCase} />);
 
-    const claimHeading = screen.getByRole("heading", {
-      name: "The documentation root returned HTTP 200 at capture time",
+    const assessmentHeading = screen.getByRole("heading", {
+      name: "A timestamped public-delivery baseline",
     });
-    const claim = claimHeading.closest("article");
-    const claimRecord = juiceShopCase.claims.find(
-      (record) => record.title === claimHeading.textContent,
+    const assessment = assessmentHeading.closest("article");
+    const assessmentRecord = juiceShopCase.assessments.find(
+      (record) => record.title === assessmentHeading.textContent,
     );
-    const evidenceRecord = juiceShopCase.evidence.find((record) =>
-      claimRecord?.evidenceIds.includes(record.id),
+    const evidenceRecord = juiceShopCase.evidence.find(
+      (record) => record.id === assessmentRecord?.evidenceIds[0],
     );
-    expect(claim).not.toBeNull();
+    expect(assessment).not.toBeNull();
     expect(evidenceRecord).toBeDefined();
+
     fireEvent.click(
-      within(claim as HTMLElement).getByRole("button", {
-        name: `View evidence for ${claimHeading.textContent}`,
+      within(assessment as HTMLElement).getByRole("button", {
+        name: /view evidence 1 for a timestamped public-delivery baseline/i,
       }),
     );
 
-    expect(screen.getByRole("tab", { name: "Evidence receipts" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /receipts/i })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    const selectedReceipt = screen
+    const receiptsPanel = screen.getByRole("tabpanel", { name: /receipts/i });
+    const selectedReceipt = within(receiptsPanel)
       .getByText(evidenceRecord!.collector)
       .closest("article");
     expect(selectedReceipt).not.toBeNull();
+    expect(selectedReceipt).toHaveTextContent(evidenceRecord!.contact);
     expect(selectedReceipt).toHaveTextContent(evidenceRecord!.sourceUri);
     expect(selectedReceipt).toHaveTextContent(evidenceRecord!.summary);
     expect(selectedReceipt).toHaveTextContent(evidenceRecord!.rawSha256);
@@ -97,66 +124,117 @@ describe("DemoWorkbench", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("lets an analyst inspect graph nodes with pointer and keyboard controls", () => {
+  it("lets an analyst inspect graph edges and explains the large totals", () => {
     render(<DemoWorkbench investigation={juiceShopCase} />);
-    fireEvent.click(screen.getByRole("tab", { name: "Evidence graph" }));
+    fireEvent.click(screen.getByRole("tab", { name: /evidence graph/i }));
+    const graphPanel = screen.getByRole("tabpanel", {
+      name: /evidence graph/i,
+    });
 
     expect(
       screen.getByRole("img", { name: /public evidence graph projection/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "juice-shop.github.io" }),
+      screen.getByRole("heading", { level: 3, name: "juice-shop.github.io" }),
     ).toBeInTheDocument();
+    expect(screen.getByText("3,066 entities")).toBeInTheDocument();
+    expect(screen.getByText("3,096 relationships")).toBeInTheDocument();
+    expect(screen.getByText("release assets")).toBeInTheDocument();
+    expect(screen.getByText("has-asset")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Source archive, artifact" }));
     expect(screen.getByRole("heading", { name: "Source archive" })).toBeInTheDocument();
-    expect(screen.getByText(/no graph edge binds them to one exact commit/i)).toBeInTheDocument();
-    expect(screen.getByText("artifact.supplied")).toBeInTheDocument();
+    expect(
+      screen.getByText(/no graph edge binds them to one exact commit/i),
+    ).toBeInTheDocument();
+    expect(within(graphPanel).getByText("artifact.supplied")).toBeInTheDocument();
 
     const repositoryNode = screen.getByRole("button", {
       name: "juice-shop/juice-shop, repository",
     });
     repositoryNode.focus();
-    expect(repositoryNode).toHaveFocus();
     fireEvent.click(repositoryNode);
+    expect(repositoryNode).toHaveFocus();
     expect(
-      screen.getByRole("heading", { name: "juice-shop/juice-shop" }),
+      screen.getByText(/no edge links it to the public domain/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/no edge links it to the documentation domain/i)).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("distinguishes release metadata from supplied source bytes and states boundaries", () => {
+  it("turns release and archive inventory into useful next-inspection signals", () => {
     render(<DemoWorkbench investigation={juiceShopCase} />);
 
-    fireEvent.click(
-      screen.getByRole("tab", { name: "Release & source archive" }),
-    );
+    fireEvent.click(screen.getByRole("tab", { name: /release \+ archive/i }));
     expect(
       screen.getByRole("heading", {
-        name: "Release metadata versus supplied source bytes",
+        name: "Published metadata versus bytes we actually verified.",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("No commit-digest edge")).toBeInTheDocument();
+    expect(screen.getByText("No commit digest")).toBeInTheDocument();
     expect(
-      screen.getByText("juice-shop-v20.1.1-source.tar.gz"),
+      screen.getByRole("heading", {
+        name: "What the 18 published asset names reveal",
+      }),
     ).toBeInTheDocument();
-    expect(screen.getByText("1,715")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Reproduce" }));
+    expect(screen.getByText("Node 22 / Node 24 / Node 26")).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "Rebuild the case from public inputs" }),
+      screen.getByText("Darwin x64 / Linux x64 / Windows x64"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        name: "Where deeper source analysis should begin",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("631")).toBeInTheDocument();
+    expect(screen.getByText("frontend/angular.json")).toBeInTheDocument();
+    expect(
+      screen.getByText(/frozen capture parsed no manifest or source semantics/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/top 8 of 28 path groups/i)).toBeInTheDocument();
+    expect(screen.getByText(/omits 107 occurrences/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /reproduce/i }));
+    expect(
+      screen.getByRole("heading", { name: "Rebuild the same bounded case." }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/makes one direct https-root request.*separate verified tls probe/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/resurgam collect domain juice-shop.github.io/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/owasp's intentionally insecure project attribution is external context/i),
+      screen.getByText(/zero findings means zero vulnerabilities/i),
     ).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("pins the captured case identifiers and exact source digest", () => {
+  it("labels the web result as a bounded delivery snapshot", () => {
+    render(<DemoWorkbench investigation={juiceShopCase} />);
+    fireEvent.click(screen.getByRole("tab", { name: /web surface/i }));
+
+    expect(
+      screen.getByRole("heading", {
+        name: "A delivery snapshot—not a backend fingerprint.",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("HTTP 200")).toBeInTheDocument();
+    expect(screen.getByText("0 signals")).toBeInTheDocument();
+    expect(
+      screen.getByText(/inconclusive result—not evidence that no framework exists/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /tls leaf is not cryptographically or session-bound to the http response/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Zero findings does not mean clean." }),
+    ).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("pins the captured case identifiers and derived inventory facts", () => {
     expect(juiceShopCase.capturedAt).toBe("2026-08-03T13:45:20Z");
     expect(juiceShopCase.counts).toEqual({
       entities: 3_066,
@@ -164,6 +242,8 @@ describe("DemoWorkbench", () => {
       observations: 5,
       findings: 0,
     });
+    expect(juiceShopCase.scopedInputs).toHaveLength(3);
+    expect(juiceShopCase.assessments).toHaveLength(8);
     expect(juiceShopCase.web.technologies).toEqual([]);
     expect(juiceShopCase.web.bodySha256).toBe(
       "4349bc4b78b66cedc80465022f3ebd1fd39e4cbcdb021afa9aeb0a347f958db4",
@@ -171,6 +251,18 @@ describe("DemoWorkbench", () => {
     expect(juiceShopCase.artifact.sha256).toBe(
       "4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911",
     );
+    expect(juiceShopCase.artifact.fileSignals[0]).toEqual({
+      label: "TypeScript paths",
+      count: 631,
+      detail: "391 .ts + 149 .spec.ts + 91 .test.ts occurrences",
+    });
+    expect(juiceShopCase.release.selectedAssetSummary).toEqual({
+      distributionArchiveRecords: 9,
+      checksumSidecars: 9,
+      publishedBytes: 1_097_687_577,
+      filenameRuntimes: ["Node 22", "Node 24", "Node 26"],
+      filenamePlatforms: ["Darwin x64", "Linux x64", "Windows x64"],
+    });
     expect(juiceShopCase.evidence.map((record) => record.id)).toEqual([
       "observation_f64499f9ad459615c49f7bbb84cfe7fafcb0208a1d4378e88b1f2f7663d42b4f",
       "observation_df544ede32fe4bcfc73e95cf2d8155f1c0e2979986413c2cfa9dc80a0486ee45",

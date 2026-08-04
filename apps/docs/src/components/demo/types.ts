@@ -1,20 +1,53 @@
 export type ClaimStrength = "observed" | "inferred" | "unresolved";
 
 export type DemoTab =
+  | "brief"
   | "web-surface"
   | "release-artifact"
   | "graph"
   | "evidence"
   | "reproduce";
 
+export type AssessmentStatus = "verified" | "unresolved" | "not-tested";
+
 export interface EvidenceRecord {
   readonly id: string;
   readonly collector: string;
   readonly mode: "passive" | "supplied" | "derived";
+  readonly contact: string;
   readonly sourceUri: string;
   readonly capturedAt: string;
   readonly rawSha256: string;
   readonly summary: string;
+}
+
+export interface ScopeInputRecord {
+  readonly id: string;
+  readonly type: string;
+  readonly value: string;
+  readonly route: string;
+  readonly contact: string;
+  readonly yielded: string;
+  readonly evidenceIds: readonly string[];
+}
+
+export interface AssessmentRecord {
+  readonly id: string;
+  readonly status: AssessmentStatus;
+  readonly title: string;
+  readonly detail: string;
+  readonly evidenceIds: readonly string[];
+}
+
+export interface NextStepRecord {
+  readonly objective: string;
+  readonly action: string;
+  readonly currentGap: string;
+}
+
+export interface InventoryCountRecord {
+  readonly label: string;
+  readonly count: number;
 }
 
 export interface ClaimRecord {
@@ -47,11 +80,15 @@ export interface DemoCase {
   readonly schemaVersion: "resurgam.public-demo.v1";
   readonly caseSlug: string;
   readonly title: string;
-  readonly target: string;
   readonly capturedAt: string;
   readonly question: string;
   readonly answer: string;
+  readonly verdict: string;
+  readonly decision: string;
   readonly findingContext: string;
+  readonly scopedInputs: readonly ScopeInputRecord[];
+  readonly assessments: readonly AssessmentRecord[];
+  readonly nextSteps: readonly NextStepRecord[];
   readonly counts: {
     readonly entities: number;
     readonly relationships: number;
@@ -97,6 +134,19 @@ export interface DemoCase {
     readonly duplicateOccurrences: number;
     readonly expandedBytes: number;
     readonly skippedMembers: number;
+    readonly pathInventoryTotalGroups: number;
+    readonly pathInventoryOmittedOccurrences: number;
+    readonly pathInventory: readonly {
+      readonly path: string;
+      readonly files: number;
+      readonly bytes: number;
+    }[];
+    readonly fileSignals: readonly {
+      readonly label: string;
+      readonly count: number;
+      readonly detail: string;
+    }[];
+    readonly notablePaths: readonly string[];
   };
   readonly release: {
     readonly repository: string;
@@ -107,6 +157,17 @@ export interface DemoCase {
     readonly releaseCount: number;
     readonly pageAssetCount: number;
     readonly selectedReleaseAssetCount: number;
+    readonly selectedAssetSummary: {
+      readonly distributionArchiveRecords: number;
+      readonly checksumSidecars: number;
+      readonly publishedBytes: number;
+      readonly filenameRuntimes: readonly string[];
+      readonly filenamePlatforms: readonly string[];
+    };
+  };
+  readonly graphInventory: {
+    readonly entityKinds: readonly InventoryCountRecord[];
+    readonly relationshipKinds: readonly InventoryCountRecord[];
   };
   readonly claims: readonly ClaimRecord[];
   readonly evidence: readonly EvidenceRecord[];

@@ -30,6 +30,8 @@ from resurgam.intelligence.collectors.web_surface import (
     WebSurfaceCollector,
 )
 from resurgam.intelligence.model import Entity, Observation, Relationship
+from resurgam.intelligence.package_identity import canonical_package_entity
+from resurgam.intelligence.technology_identity import canonical_technology_entity
 
 
 FIXED_TIME = datetime(2026, 7, 31, 12, 30, tzinfo=timezone.utc)
@@ -381,17 +383,38 @@ class WebSurfaceCollectorTests(unittest.TestCase):
         )
         self.assertEqual(
             {entity.kind for entity in first.entities},
-            {"web-service", "tls-certificate", "technology"},
+            {
+                "ip",
+                "technology",
+                "tls-certificate",
+                "web-resource",
+                "web-service",
+            },
         )
         technologies = {
             entity.label: dict(entity.properties) for entity in first.entities
             if entity.kind == "technology"
         }
         self.assertEqual(set(technologies), {"Next.js", "Vercel"})
+        next_entity = next(
+            entity
+            for entity in first.entities
+            if entity.kind == "technology" and entity.label == "Next.js"
+        )
+        self.assertEqual(
+            next_entity.id,
+            canonical_technology_entity("Next.js").id,
+        )
         self.assertNotIn("version", technologies["Next.js"])
         self.assertEqual(
             {relationship.predicate for relationship in first.relationships},
-            {"exposes", "presents-certificate", "indicates-technology"},
+            {
+                "exposes",
+                "indicates-technology",
+                "presents-certificate",
+                "references-resource",
+                "resolves-to",
+            },
         )
         signal_relationships = [
             relationship
@@ -422,6 +445,21 @@ class WebSurfaceCollectorTests(unittest.TestCase):
             ["x-vercel-id"],
         )
         self.assertEqual(evidence["tls"]["leaf_sha256"], "b" * 64)
+        self.assertEqual(evidence["schema_version"], "resurgam.web-surface.v2")
+        self.assertEqual(evidence["final_url"], self.endpoint)
+        self.assertEqual(
+            evidence["final_url_reference"]["origin"],
+            "https://example.com",
+        )
+        self.assertFalse(evidence["final_url_reference"]["query_present"])
+        self.assertEqual(evidence["contact"], "direct-target")
+        self.assertEqual(evidence["tls"]["probe_scope"], "separate-verified-probe")
+        self.assertFalse(evidence["tls"]["http_connection_binding"])
+        self.assertEqual(
+            evidence["html"]["resources"][0]["url"]["path"],
+            "/_next/static/app.js",
+        )
+        self.assertFalse(evidence["html"]["resources"][0]["fetched"])
         rendered = first.raw_payload.decode("utf-8")
         self.assertNotIn("do-not-retain", rendered)
         self.assertNotIn("dynamic-request-id", rendered)
@@ -432,6 +470,64 @@ class WebSurfaceCollectorTests(unittest.TestCase):
             hashlib.sha256(first.raw_payload).hexdigest(),
         )
         first.validate()
+
+    def test_final_redirect_url_does_not_retain_credentials(self) -> None:
+        response = HTTPResponse(
+            url=(
+                "https://example.com/token/path-secret"
+                "?token=query-secret#fragment-secret"
+            ),
+            status=200,
+            headers={"Content-Type": "text/html"},
+            body=b"<!doctype html><title>bounded</title>",
+        )
+
+        batch = WebSurfaceCollector(
+            client=_RecordingClient(response),
+            resolver=self.resolver,
+            tls_inspector=lambda domain, addresses, timeout: self.certificate,
+            clock=lambda: FIXED_TIME,
+        ).collect(Entity("domain", "example.com", "example.com"))
+
+        evidence = json.loads(batch.raw_payload)
+        self.assertEqual(
+            evidence["final_url"],
+            "https://example.com/token/__redacted__",
+        )
+        self.assertTrue(evidence["final_url_reference"]["query_present"])
+        self.assertTrue(evidence["final_url_reference"]["fragment_present"])
+        self.assertEqual(
+            evidence["final_url_reference"]["query_sha256"],
+            hashlib.sha256(b"token=query-secret").hexdigest(),
+        )
+        service = next(
+            entity for entity in batch.entities if entity.kind == "web-service"
+        )
+        self.assertEqual(
+            service.properties["final_url"],
+            "https://example.com/token/__redacted__",
+        )
+        self.assertTrue(service.properties["final_url_query_present"])
+        rendered = batch.raw_payload.decode("utf-8") + repr(batch.to_dict())
+        self.assertNotIn("path-secret", rendered)
+        self.assertNotIn("query-secret", rendered)
+        self.assertNotIn("fragment-secret", rendered)
+
+    def test_rejects_userinfo_in_final_response_url(self) -> None:
+        response = HTTPResponse(
+            url="https://reader:password@example.com/",
+            status=200,
+            headers={"Content-Type": "text/html"},
+            body=b"<!doctype html>",
+        )
+
+        with self.assertRaisesRegex(ValueError, "escaped the scoped HTTPS origin"):
+            WebSurfaceCollector(
+                client=_RecordingClient(response),
+                resolver=self.resolver,
+                tls_inspector=lambda domain, addresses, timeout: self.certificate,
+                clock=lambda: FIXED_TIME,
+            ).collect(Entity("domain", "example.com", "example.com"))
 
     def test_body_only_nextjs_marker_is_a_medium_confidence_signal(self) -> None:
         response = HTTPResponse(
@@ -688,6 +784,14 @@ class OSVVulnerabilityCollectorTests(unittest.TestCase):
         self.assertEqual(
             {relationship.predicate for relationship in batch.relationships},
             {"affects", "aliases", "describes", "references"},
+        )
+        package = next(
+            entity for entity in batch.entities if entity.kind == "package"
+        )
+        self.assertEqual(package.key, "pkg:pypi/demo")
+        self.assertEqual(
+            package.id,
+            canonical_package_entity("PyPI", "demo").id,
         )
         vulnerability = next(
             entity

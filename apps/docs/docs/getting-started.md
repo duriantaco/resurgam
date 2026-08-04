@@ -60,13 +60,18 @@ This explicitly performs two operations:
 
 - `dns` asks the system resolver for current public A/AAAA answers.
 - `web-surface` rejects non-global resolution, verifies the TLS peer, and makes
-  one bounded request to `https://juice-shop.github.io/`. It retains selected
-  response metadata and a body digest, not the response body.
+  one bounded request starting at `https://juice-shop.github.io/`. It retains
+  selected response metadata and a body digest, not the response body. It also
+  inventories supported script/style/manifest/icon references, referenced
+  origins, generator markers and inline-script hashes from that returned root
+  document.
 
 The web request has a ten-second timeout, a 512 KiB response limit, and may
-redirect only within the same HTTPS origin. It does not crawl links or paths,
-run JavaScript, enumerate subdomains, scan ports, or access a private backend.
-It is direct target contact, so `web-surface` must be selected explicitly.
+redirect only within the same HTTPS origin. It does not fetch those referenced
+resources, crawl links or paths, run JavaScript, enumerate subdomains, scan
+ports, or access a private backend. The verified certificate is collected by a
+separate TLS probe and is explicitly not bound to the HTTP connection. This is
+direct target contact, so `web-surface` must be selected explicitly.
 
 The reference capture completed at `2026-08-03T13:45:20Z` and observed:
 
@@ -195,14 +200,20 @@ Findings:      0
 ```
 
 Fresh DNS, TLS, HTTP, and release collection can change these totals. The
-archive decomposition is deterministic only when the downloaded bytes still
-match the pinned SHA-256.
+current web collector can also add `web-resource` and `web-origin` entities for
+supported references in the returned root document, without fetching them;
+their count depends on the response at collection time. The archive
+decomposition is deterministic only when the downloaded bytes still match the
+pinned SHA-256.
 
 The graph contains one domain, four public IP entities, one web service, one
 TLS certificate, one repository, 100 releases, 1,715 release assets, 1,242
 artifact entities, and one decomposition record. Its relationships include four
 `resolves-to`, one `exposes`, one `presents-certificate`, 100 `publishes`,
 1,715 `has-asset`, 1,274 `contains`, and one `analysed-by` edge.
+
+Those totals describe the frozen reference capture, not a promise that a fresh
+live collection will reproduce an old website response or release page.
 
 The local dashboard is a read-only projection of this private case. Its full
 loopback URL contains a temporary token; do not expose it through a proxy or
@@ -214,7 +225,8 @@ database or artifacts.
 - OWASP documents Juice Shop as intentionally vulnerable. Resurgam did not
   discover those vulnerabilities, and this case makes no vulnerability claim.
 - The website observation covers the public documentation root, not the
-  running application, every route, or any private service.
+  running application, every route, every referenced resource, or any private
+  service.
 - Matching the `v20.1.1` tag name and source URL supports an investigation lead;
   Resurgam does not invent a source-provenance relationship unless stored
   evidence establishes one.
@@ -240,13 +252,22 @@ resurgam finding list --case juice-shop-public
 ```
 
 This changes the reference finding count. It performs no new network activity
-and does not use a language model. For a separate static inventory record, run:
+and does not use a language model. To analyse the supplied source archive, run:
 
 ```bash
 resurgam artifact analyse "$DIGEST" --case juice-shop-public
 ```
 
-That optional command adds an analysis entity and observation and should print
-`Ghidra: not selected`. Continue with [Technical OSINT](/docs/technical-osint),
-[Artifact analysis](/docs/artifact-analysis), or the full
+That command adds an analysis entity, observation, immutable output, and tool
+receipts. The bounded ecosystem route finds the two supported `package.json`
+documents in the checksum-pinned archive: 2 declared packages, 180 dependency
+declarations, 40 scripts, and 5 technology signals (Angular, Express,
+TypeScript twice from separate manifests, and Vitest). It should also print
+`Ghidra: not selected` because this source archive is not a native binary.
+
+Those are manifest declarations, not proof that a deployed service loaded the
+packages. The archive has no supported lockfile, so this run does not recover
+locked dependency versions. Read [Artifact analysis](/docs/artifact-analysis)
+for the package graph and receipt model, [Technical OSINT](/docs/technical-osint)
+for the public-surface boundary, or the full
 [capability matrix](/docs/capabilities).

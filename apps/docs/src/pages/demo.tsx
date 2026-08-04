@@ -1,120 +1,131 @@
 import type { ReactNode } from "react";
-import Link from "@docusaurus/Link";
 import Heading from "@theme/Heading";
 import Layout from "@theme/Layout";
+import { CapabilityMap } from "../components/capabilities/CapabilityMap";
 import { DemoWorkbench } from "../components/demo/DemoWorkbench";
 import { juiceShopCase } from "../components/demo/juiceShopCase";
 import styles from "./demo.module.css";
 
-const targetRows = [
+const caseSignals = [
   {
-    target: "Public website",
-    route: "A domain seed: DNS and an explicit, bounded HTTPS-root fetch for TLS, HTTP and web-stack signals",
-    example: "juice-shop.github.io",
+    index: "01",
+    value: String(juiceShopCase.web.addresses.length),
+    label: "public IPs observed",
   },
   {
-    target: "Repository or CVE",
-    route: "Public releases or attributed vulnerability records",
-    example: "juice-shop/juice-shop, CVE-2021-44228",
+    index: "02",
+    value: String(juiceShopCase.release.selectedReleaseAssetCount),
+    label: "release asset records",
   },
   {
-    target: "Supplied artifact",
-    route: "Identification, decomposition and applicable static/native tools",
-    example: "source archive, ELF, APK, IPA, JAR, firmware, container archive",
+    index: "03",
+    value: juiceShopCase.artifact.memberOccurrences.toLocaleString(),
+    label: "archive occurrences",
   },
   {
-    target: "Narrow executable CLI",
-    route: "Behavioural exploration, reconstruction and differential verification",
-    example: "Deterministic Linux x86-64 JSON command",
+    index: "04",
+    value: String(
+      juiceShopCase.claims.filter((claim) => claim.strength === "unresolved")
+        .length,
+    ),
+    label: "missing provenance joins",
   },
 ] as const;
 
 export default function DemoPage(): ReactNode {
   return (
     <Layout
-      title="Live OWASP Juice Shop investigation"
-      description="Explore a real, evidence-backed Resurgam investigation of the OWASP Juice Shop documentation site, public releases, and a pinned source archive."
+      title="Interactive OWASP Juice Shop case replay"
+      description="Follow a real Resurgam capture from scoped public inputs to verified results, unresolved claims, an analyst decision, and reproducible next steps."
     >
-      <main>
+      <main className={styles.page}>
         <section className={styles.hero}>
           <div className={styles.heroInner}>
-            <p className={styles.kicker}>Interactive public case</p>
-            <Heading as="h1">See what Resurgam can actually establish.</Heading>
-            <p>
-              Explore a real captured investigation of the OWASP Juice Shop
-              documentation site, its public GitHub releases, and the official
-              v20.1.1 source archive. Every conclusion is labelled observed,
-              inferred, or not proven.
-            </p>
-            <div className={styles.heroActions}>
-              <a className="button button--primary button--lg" href="#workbench">
-                Open the investigation
-              </a>
-              <Link className="button button--secondary button--lg" to="/docs/getting-started">
-                Reproduce it locally
-              </Link>
+            <div className={styles.heroMeta}>
+              <span>Frozen evidence replay / 001</span>
+              <span>Captured 03 Aug 2026 / no live browser requests</span>
+            </div>
+            <div className={styles.heroGrid}>
+              <div>
+                <p className={styles.kicker}>OWASP Juice Shop v20.1.1</p>
+                <Heading as="h1">
+                  A verified public baseline.
+                  <br />
+                  Not a security assessment.
+                </Heading>
+              </div>
+              <div className={styles.heroCopy}>
+                <p>
+                  <strong>Bottom line:</strong> the capture pins public delivery,
+                  release metadata, and exact source-archive structure. It does
+                  not bind the public root to the repository or the archive to one
+                  exact commit.
+                </p>
+                <p className={styles.heroBoundary}>
+                  Backend architecture, vulnerability applicability, source
+                  semantics, and runtime behaviour were not tested.
+                </p>
+                <div className={styles.heroActions}>
+                  <a className="button button--primary button--lg" href="#case">
+                    Audit the conclusion
+                  </a>
+                  <a
+                    className="button button--secondary button--lg"
+                    href="#all-capabilities"
+                  >
+                    Compare every route
+                  </a>
+                </div>
+              </div>
+            </div>
+            <div className={styles.resultStrip} aria-label="Case results at a glance">
+              {caseSignals.map((signal) => (
+                <div key={signal.index}>
+                  <span>{signal.index}</span>
+                  <strong>{signal.value}</strong>
+                  <small>{signal.label}</small>
+                </div>
+              ))}
             </div>
           </div>
         </section>
 
-        <section className={styles.targetSection} aria-labelledby="target-heading">
+        <section className={styles.demoSection} id="case" aria-labelledby="case-heading">
           <div className={styles.sectionIntro}>
-            <p className={styles.kicker}>Target model</p>
-            <Heading as="h2" id="target-heading">
-              Websites and software artifacts—not whole devices or servers.
-            </Heading>
+            <div>
+              <p className={styles.kicker}>Interactive replay of a real capture</p>
+              <Heading as="h2" id="case-heading">
+                Read the result first. Audit the receipts second.
+              </Heading>
+            </div>
             <p>
-              The primary live target is a public domain. Resurgam can observe its
-              DNS and, only when you select the web collector, make a bounded
-              fetch from its HTTPS root. Deeper reverse engineering starts from
-              an artifact you supply; it does not silently inspect the underlying
-              server or device.
-            </p>
-          </div>
-          <div className={styles.targetTable} role="table" aria-label="Supported target routes">
-            {targetRows.map((row) => (
-              <div className={styles.targetRow} role="row" key={row.target}>
-                <strong role="cell">{row.target}</strong>
-                <span role="cell">{row.route}</span>
-                <code role="cell">{row.example}</code>
-              </div>
-            ))}
-          </div>
-          <p className={styles.notTargets}>
-            A server or device is in scope only through a public website it
-            exposes, or through firmware, an app, or a binary that you supply.
-            Not current targets: port scanning, live network-device inspection,
-            phones, cloud accounts, arbitrary crawling, exploitation, or zero-day
-            discovery.
-          </p>
-        </section>
-
-        <section className={styles.demoSection} id="workbench" aria-labelledby="demo-heading">
-          <div className={styles.sectionIntro}>
-            <p className={styles.kicker}>Real example</p>
-            <Heading as="h2" id="demo-heading">
-              Investigate the public OWASP Juice Shop software surface.
-            </Heading>
-            <p>
-              This is a static replay of real public evidence so GitHub Pages does
-              not contact the target from your browser. Use the Reproduce view to
-              run the same bounded collection locally.
-            </p>
-            <p>
-              The public{" "}
-              <a
-                href="https://github.com/juice-shop/juice-shop"
-                target="_blank"
-                rel="noreferrer"
-              >
-                OWASP Juice Shop repository
-              </a>{" "}
-              identifies the project as MIT-licensed. That permission is external
-              repository context, not an artifact fact derived by Resurgam in this
-              capture.
+              The browser contacts no target. Open each investigation view to
+              move from the analyst brief into delivery facts, release and archive
+              structure, graph provenance, exact receipts, and reproducible commands.
             </p>
           </div>
           <DemoWorkbench investigation={juiceShopCase} />
+          <p className={styles.permissionNote}>
+            Demo subject: the public{" "}
+            <a
+              href="https://github.com/juice-shop/juice-shop"
+              target="_blank"
+              rel="noreferrer"
+            >
+              OWASP Juice Shop repository
+            </a>
+            , identified there as MIT-licensed. That permission is external
+            context, not a fact inferred from the supplied archive.
+          </p>
+        </section>
+
+        <section className={styles.capabilitySection} id="all-capabilities">
+          <CapabilityMap
+            idPrefix="demo"
+            eyebrow="Beyond this frozen replay"
+            title="Different evidence opens different analysis."
+            introduction="This August 2026 replay did not execute ecosystem-manifest analysis. Current builds can additionally turn supplied npm and Python manifests into package, dependency, lock, script, entry-point, and declared-technology graph evidence. The map below separates that current capability from what this older capture actually proved."
+          />
         </section>
       </main>
     </Layout>

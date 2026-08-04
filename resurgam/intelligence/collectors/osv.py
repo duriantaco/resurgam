@@ -14,6 +14,7 @@ from resurgam.intelligence.collectors.base import (
 from resurgam.intelligence.collectors.http import BoundedHTTPClient
 from resurgam.intelligence.identifiers import normalize_identifier
 from resurgam.intelligence.model import Entity, Finding, Observation, Relationship
+from resurgam.intelligence.package_identity import canonical_package_entity
 
 
 class OSVVulnerabilityCollector:
@@ -96,21 +97,16 @@ class OSVVulnerabilityCollector:
             package_name = package.get("name")
             ecosystem = package.get("ecosystem")
             purl = package.get("purl")
-            if isinstance(purl, str) and purl:
-                package_key = purl
-            elif isinstance(ecosystem, str) and isinstance(package_name, str):
-                package_key = f"{ecosystem}:{package_name}"
-            else:
+            if not isinstance(ecosystem, str) or not isinstance(package_name, str):
                 continue
-            package_entity = Entity(
-                kind="package",
-                key=package_key,
-                label=str(package_name or package_key),
-                properties={
-                    "ecosystem": _optional_string(ecosystem),
-                    "purl": _optional_string(purl),
-                },
-            )
+            try:
+                package_entity = canonical_package_entity(
+                    ecosystem,
+                    package_name,
+                    supplied_purl=purl if isinstance(purl, str) else None,
+                )
+            except ValueError:
+                continue
             entities[package_entity.id] = package_entity
             relation = Relationship(
                 source_id=vulnerability.id,

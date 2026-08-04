@@ -103,8 +103,171 @@ export interface AnalysisRecord {
   readonly result_sha256: string | null;
   readonly output_sha256: string | null;
   readonly status: string;
+  readonly ecosystem: EcosystemSummary | null;
+  readonly container: ContainerSummary | null;
+  readonly mobile: MobileSummary | null;
   readonly ghidra: GhidraSummary;
   readonly analyzers: readonly AnalyzerSummary[];
+}
+
+export interface EcosystemSummary {
+  readonly selected: true;
+  readonly applicable: boolean;
+  readonly status: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly manifests: readonly EcosystemManifestSummary[];
+  readonly packages: readonly EcosystemPackageSummary[];
+  readonly dependencies: readonly EcosystemDependencySummary[];
+  readonly locked_packages: readonly EcosystemLockedPackageSummary[];
+  readonly scripts: readonly EcosystemScriptSummary[];
+  readonly entry_points: readonly EcosystemEntryPointSummary[];
+  readonly technologies: readonly EcosystemTechnologySummary[];
+  readonly truncated: Readonly<Record<string, boolean>>;
+  readonly warnings: readonly string[];
+  readonly stop_reason: string | null;
+}
+
+export interface EcosystemManifestSummary {
+  readonly id: string;
+  readonly path: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly sha256: string;
+  readonly diagnostics: readonly {
+    readonly code: string;
+    readonly field: string | null;
+    readonly message: string;
+  }[];
+}
+
+export interface EcosystemPackageSummary {
+  readonly manifest_id: string;
+  readonly ecosystem: string;
+  readonly name: string;
+  readonly purl: string;
+  readonly version: string | null;
+  readonly requires_runtime: string | null;
+  readonly private: boolean | null;
+}
+
+export interface EcosystemDependencySummary {
+  readonly manifest_id: string;
+  readonly ecosystem: string;
+  readonly name: string;
+  readonly purl: string;
+  readonly scope: string;
+  readonly declaration: string | null;
+  readonly optional: boolean;
+  readonly conditional: boolean;
+  readonly marker: string | null;
+}
+
+export interface EcosystemLockedPackageSummary {
+  readonly manifest_id: string;
+  readonly name: string;
+  readonly version: string | null;
+  readonly install_path: string;
+  readonly integrity: string | null;
+}
+
+export interface EcosystemScriptSummary {
+  readonly manifest_id: string;
+  readonly name: string;
+  readonly target: string;
+}
+
+export interface EcosystemEntryPointSummary {
+  readonly manifest_id: string;
+  readonly group: string;
+  readonly name: string;
+  readonly target: string;
+}
+
+export interface EcosystemTechnologySummary {
+  readonly manifest_id: string;
+  readonly technology: string;
+  readonly category: string;
+  readonly basis: string;
+  readonly scope: string | null;
+  readonly declaration: string | null;
+}
+
+export interface ContainerSummary {
+  readonly selected: true;
+  readonly status: string;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly images: readonly ContainerImageSummary[];
+  readonly gaps: readonly string[];
+  readonly diagnostics: readonly {
+    readonly code: string;
+    readonly location: string;
+    readonly message: string;
+  }[];
+  readonly limits_hit: readonly string[];
+  readonly warnings: readonly string[];
+  readonly stop_reason: string | null;
+}
+
+export interface ContainerImageSummary {
+  readonly id: string;
+  readonly layout: string | null;
+  readonly references: readonly string[];
+  readonly image_digest: string | null;
+  readonly digest_basis: string | null;
+  readonly config_digest: string | null;
+  readonly created: string | null;
+  readonly architecture: string | null;
+  readonly os: string | null;
+  readonly variant: string | null;
+  readonly platform_basis: string | null;
+  readonly entrypoint: readonly string[];
+  readonly cmd: readonly string[];
+  readonly env_keys: readonly string[];
+  readonly working_dir: string | null;
+  readonly user: string | null;
+  readonly ports: readonly string[];
+  readonly volumes: readonly string[];
+  readonly layers: readonly {
+    readonly ordinal: number;
+    readonly digest: string | null;
+    readonly media_type: string | null;
+    readonly declared_size: number | null;
+    readonly archive_path: string | null;
+  }[];
+}
+
+export interface MobileSummary {
+  readonly selected: true;
+  readonly status: string;
+  readonly platform: string | null;
+  readonly packaging: string | null;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly application: {
+    readonly bundle_id: string | null;
+    readonly name: string | null;
+    readonly version: string | null;
+    readonly build_version: string | null;
+    readonly minimum_os: string | null;
+    readonly executable: string | null;
+    readonly url_schemes: readonly string[];
+    readonly permission_keys: readonly string[];
+    readonly ats_status: string | null;
+    readonly background_modes: readonly string[];
+  };
+  readonly security: {
+    readonly signing_status: string | null;
+    readonly signing_validation: string | null;
+    readonly main_executable_encryption: string | null;
+  };
+  readonly frameworks: readonly string[];
+  readonly native_libraries: readonly string[];
+  readonly dex_files: readonly string[];
+  readonly extensions: readonly string[];
+  readonly gaps: readonly string[];
+  readonly limits_hit: readonly string[];
+  readonly skipped_records_omitted: number;
+  readonly warnings: readonly string[];
+  readonly stop_reason: string | null;
 }
 
 export interface GhidraSummary {

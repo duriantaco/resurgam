@@ -1,7 +1,9 @@
 import type { AnalysisRecord, AnalyzerSummary } from "../../api/types";
 import { Badge, toneForStatus } from "../../components/Badge";
 import { compactId } from "../../lib/display";
+import { EcosystemSummary } from "./EcosystemSummary";
 import { GhidraExplorer } from "./GhidraExplorer";
+import { ContainerProfile, MobileProfile } from "./TargetProfileSummary";
 
 export function AnalysisCard({ analysis }: { readonly analysis: AnalysisRecord }) {
   return (
@@ -49,6 +51,10 @@ export function AnalysisCard({ analysis }: { readonly analysis: AnalysisRecord }
           </ul>
         )}
       </section>
+
+      {analysis.ecosystem === null ? null : <EcosystemSummary summary={analysis.ecosystem} />}
+      {analysis.container === null ? null : <ContainerProfile summary={analysis.container} />}
+      {analysis.mobile === null ? null : <MobileProfile summary={analysis.mobile} />}
 
       <section className="ghidra-summary" aria-label="Ghidra status">
         <div className="ghidra-summary__heading">

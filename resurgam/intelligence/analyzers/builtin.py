@@ -18,6 +18,10 @@ from resurgam.intelligence.analyzers.registry import (
 
 ARTIFACT_IDENTIFY = "artifact.identify"
 ARTIFACT_DECOMPOSE = "artifact.decompose"
+ARTIFACT_CONTAINER_INVENTORY = "artifact.container-inventory"
+ARTIFACT_DEPENDENCY_INVENTORY = "artifact.dependency-inventory"
+ARTIFACT_MANIFEST_INVENTORY = "artifact.manifest-inventory"
+ARTIFACT_MOBILE_METADATA = "artifact.mobile-metadata"
 ARTIFACT_STATIC_INVENTORY = "artifact.static-inventory"
 ARTIFACT_STRINGS = "artifact.strings"
 NATIVE_CALL_GRAPH = "native.call-graph"
@@ -66,6 +70,32 @@ DECOMPOSABLE_ARCHIVE_FORMATS = (
     "python_wheel",
     "tar",
     "zip",
+)
+
+ECOSYSTEM_MANIFEST_FORMATS = (
+    "android_apk",
+    "android_app_bundle",
+    "docker_image_archive",
+    "gzip",
+    "ios_ipa",
+    "java_archive",
+    "json",
+    "oci_image_archive",
+    "python_wheel",
+    "tar",
+    "text",
+    "zip",
+)
+
+CONTAINER_INVENTORY_FORMATS = (
+    "docker_image_archive",
+    "oci_image_archive",
+)
+
+MOBILE_METADATA_FORMATS = (
+    "android_apk",
+    "android_app_bundle",
+    "ios_ipa",
 )
 
 NATIVE_GHIDRA_FORMATS = (
@@ -131,6 +161,57 @@ def build_builtin_registry(
                         "Bounded ZIP/TAR-family decomposition into immutable child "
                         "artifacts."
                     ),
+                )
+            ),
+            RegisteredAnalyzer(
+                AnalyzerMetadata(
+                    name="resurgam.ecosystem-manifest",
+                    version="1",
+                    accepted_formats=ECOSYSTEM_MANIFEST_FORMATS,
+                    capabilities=(
+                        ARTIFACT_MANIFEST_INVENTORY,
+                        ARTIFACT_DEPENDENCY_INVENTORY,
+                    ),
+                    execution_kind="in-process",
+                    network_required=False,
+                    priority=22,
+                    description=(
+                        "Bounded npm and Python manifest, dependency, script, "
+                        "entry-point, lock, and declared-technology inventory."
+                    ),
+                    output_schema_version="resurgam.ecosystem-inventory.v1",
+                )
+            ),
+            RegisteredAnalyzer(
+                AnalyzerMetadata(
+                    name="resurgam.container-metadata",
+                    version="1",
+                    accepted_formats=CONTAINER_INVENTORY_FORMATS,
+                    capabilities=(ARTIFACT_CONTAINER_INVENTORY,),
+                    execution_kind="in-process",
+                    network_required=False,
+                    priority=23,
+                    description=(
+                        "Bounded Docker-save and OCI layout, image, platform, "
+                        "runtime-configuration, and layer metadata inventory."
+                    ),
+                    output_schema_version="resurgam.container-inventory.v1",
+                )
+            ),
+            RegisteredAnalyzer(
+                AnalyzerMetadata(
+                    name="resurgam.mobile-metadata",
+                    version="1",
+                    accepted_formats=MOBILE_METADATA_FORMATS,
+                    capabilities=(ARTIFACT_MOBILE_METADATA,),
+                    execution_kind="in-process",
+                    network_required=False,
+                    priority=24,
+                    description=(
+                        "Bounded IPA metadata and APK/AAB structural, native, DEX, "
+                        "signing-material, and encryption-evidence inventory."
+                    ),
+                    output_schema_version="resurgam.mobile-metadata.v1",
                 )
             ),
             RegisteredAnalyzer(
@@ -217,13 +298,20 @@ def _resolve_availability(
 
 __all__ = [
     "ARTIFACT_DECOMPOSE",
+    "ARTIFACT_CONTAINER_INVENTORY",
+    "ARTIFACT_DEPENDENCY_INVENTORY",
     "ARTIFACT_IDENTIFY",
+    "ARTIFACT_MANIFEST_INVENTORY",
+    "ARTIFACT_MOBILE_METADATA",
     "ARTIFACT_STATIC_INVENTORY",
     "ARTIFACT_STRINGS",
     "CURRENT_ARTIFACT_FORMATS",
+    "CONTAINER_INVENTORY_FORMATS",
     "DECOMPOSABLE_ARCHIVE_FORMATS",
+    "ECOSYSTEM_MANIFEST_FORMATS",
     "IN_PROCESS_STATIC_FORMATS",
     "ISOLATED_NATIVE_INVENTORY_FORMATS",
+    "MOBILE_METADATA_FORMATS",
     "NATIVE_CALL_GRAPH",
     "NATIVE_CONTROL_FLOW",
     "NATIVE_DECOMPILE",
