@@ -44,14 +44,19 @@ class PageRequest:
                 "invalid_limit",
                 f"limit must be between 1 and {MAX_PAGE_SIZE}",
             )
-        if self.cursor is not None and len(self.cursor.encode("utf-8")) > MAX_CURSOR_BYTES:
+        if (
+            self.cursor is not None
+            and len(self.cursor.encode("utf-8")) > MAX_CURSOR_BYTES
+        ):
             raise DashboardQueryError("invalid_cursor", "cursor is too long")
 
 
 class DashboardRepository:
     """Expose one case through versioned, bounded read-only projections."""
 
-    def __init__(self, workspace: Path, case_slug: str, *, cursor_secret: bytes) -> None:
+    def __init__(
+        self, workspace: Path, case_slug: str, *, cursor_secret: bytes
+    ) -> None:
         if len(cursor_secret) < 32:
             raise ValueError("dashboard cursor secret must contain at least 32 bytes")
         self.workspace = Path(workspace)
@@ -474,6 +479,9 @@ def _project_analysis(
         "output_sha256": _optional_text(properties.get("output_sha256"), 64),
         "status": _aggregate_status(statuses),
         "analyzers": analyzers,
+        "ecosystem": _project_ecosystem(properties.get("ecosystem")),
+        "container": _project_container(properties.get("container")),
+        "mobile": _project_mobile(properties.get("mobile")),
         "ghidra": _project_ghidra(properties.get("ghidra")),
     }
 
@@ -488,6 +496,276 @@ def _project_ghidra(value: object) -> dict[str, object]:
         "version": _optional_text(analyzer.get("ghidra_version"), 128),
         "receipt_sha256": _optional_text(record.get("receipt_sha256"), 64),
         "warnings": _text_list(record.get("warnings"), limit=32),
+    }
+
+
+def _project_ecosystem(value: object) -> dict[str, object] | None:
+    record = _mapping(value)
+    if record.get("selected") is not True:
+        return None
+    counts = _mapping(record.get("counts"))
+    return {
+        "selected": True,
+        "applicable": record.get("applicable") is True,
+        "status": _optional_text(record.get("status"), 64) or "unknown",
+        "counts": {
+            key: _nonnegative_integer(counts.get(key)) or 0
+            for key in (
+                "manifests_emitted",
+                "valid_manifests",
+                "invalid_manifests",
+                "packages",
+                "dependency_declarations",
+                "locked_packages",
+                "scripts",
+                "entry_points",
+                "technology_signals",
+                "members_skipped",
+            )
+        },
+        "manifests": [
+            {
+                "id": _text(item.get("id"), 64),
+                "path": _text(item.get("path"), 1_024),
+                "kind": _text(item.get("kind"), 128),
+                "status": _text(item.get("status"), 64),
+                "sha256": _text(item.get("sha256"), 64),
+                "diagnostics": [
+                    {
+                        "code": _text(diagnostic.get("code"), 128),
+                        "field": _optional_text(diagnostic.get("field"), 256),
+                        "message": _text(diagnostic.get("message"), 512),
+                    }
+                    for diagnostic in _mapping_items(item.get("diagnostics"))[:16]
+                ],
+            }
+            for item in _mapping_items(record.get("manifests"))[:8]
+        ],
+        "packages": [
+            {
+                "manifest_id": _text(item.get("manifest_id"), 64),
+                "ecosystem": _text(item.get("ecosystem"), 64),
+                "name": _text(item.get("canonical_name"), 512),
+                "purl": _text(item.get("purl"), 1_024),
+                "version": _optional_text(item.get("version"), 512),
+                "requires_runtime": _optional_text(item.get("requires_runtime"), 1_024),
+                "private": (
+                    item.get("private")
+                    if isinstance(item.get("private"), bool)
+                    else None
+                ),
+            }
+            for item in _mapping_items(record.get("packages"))[:8]
+        ],
+        "dependencies": [
+            {
+                "manifest_id": _text(item.get("manifest_id"), 64),
+                "ecosystem": _text(item.get("ecosystem"), 64),
+                "name": _text(item.get("canonical_name"), 512),
+                "purl": _text(item.get("purl"), 1_024),
+                "scope": _text(item.get("scope"), 256),
+                "declaration": _optional_text(item.get("declaration"), 1_024),
+                "optional": item.get("optional") is True,
+                "conditional": item.get("conditional") is True,
+                "marker": _optional_text(item.get("marker"), 1_024),
+            }
+            for item in _mapping_items(record.get("dependencies"))[:12]
+        ],
+        "locked_packages": [
+            {
+                "manifest_id": _text(item.get("manifest_id"), 64),
+                "name": _text(item.get("canonical_name"), 512),
+                "version": _optional_text(item.get("version"), 512),
+                "install_path": _text(item.get("install_path"), 1_024),
+                "integrity": _optional_text(item.get("integrity"), 1_024),
+            }
+            for item in _mapping_items(record.get("locked_packages"))[:12]
+        ],
+        "scripts": [
+            {
+                "manifest_id": _text(item.get("manifest_id"), 64),
+                "name": _text(item.get("name"), 512),
+                "target": _text(item.get("target"), 2_048),
+            }
+            for item in _mapping_items(record.get("scripts"))[:8]
+        ],
+        "entry_points": [
+            {
+                "manifest_id": _text(item.get("manifest_id"), 64),
+                "group": _text(item.get("group"), 512),
+                "name": _text(item.get("name"), 512),
+                "target": _text(item.get("target"), 2_048),
+            }
+            for item in _mapping_items(record.get("entry_points"))[:8]
+        ],
+        "technologies": [
+            {
+                "manifest_id": _text(item.get("manifest_id"), 64),
+                "technology": _text(item.get("technology"), 512),
+                "category": _text(item.get("category"), 256),
+                "basis": _text(item.get("basis"), 256),
+                "scope": _optional_text(item.get("scope"), 256),
+                "declaration": _optional_text(item.get("declaration"), 1_024),
+            }
+            for item in _mapping_items(record.get("technologies"))[:8]
+        ],
+        "truncated": {
+            key: _mapping(record.get("truncated")).get(key) is True
+            or len(_mapping_items(record.get(key))) > limit
+            for key, limit in (
+                ("manifests", 8),
+                ("packages", 8),
+                ("dependencies", 12),
+                ("locked_packages", 12),
+                ("scripts", 8),
+                ("entry_points", 8),
+                ("technologies", 8),
+            )
+        },
+        "warnings": _text_list(record.get("warnings"), limit=16, text_limit=512),
+        "stop_reason": _optional_text(record.get("stop_reason"), 256),
+    }
+
+
+def _project_container(value: object) -> dict[str, object] | None:
+    record = _mapping(value)
+    if record.get("selected") is not True:
+        return None
+    counts = _mapping(record.get("counts"))
+    images = []
+    for item in _mapping_items(record.get("images"))[:8]:
+        platform = _mapping(item.get("platform"))
+        runtime = _mapping(item.get("runtime"))
+        images.append(
+            {
+                "id": _text(item.get("id"), 128),
+                "layout": _optional_text(item.get("layout"), 128),
+                "references": _text_list(item.get("references"), limit=16),
+                "image_digest": _optional_text(item.get("image_digest"), 128),
+                "digest_basis": _optional_text(item.get("digest_basis"), 128),
+                "config_digest": _optional_text(item.get("config_digest"), 128),
+                "created": _optional_text(item.get("created"), 128),
+                "architecture": _optional_text(platform.get("architecture"), 128),
+                "os": _optional_text(platform.get("os"), 128),
+                "variant": _optional_text(platform.get("variant"), 128),
+                "platform_basis": _optional_text(platform.get("basis"), 128),
+                "entrypoint": _text_list(runtime.get("entrypoint"), limit=32),
+                "cmd": _text_list(runtime.get("cmd"), limit=32),
+                "env_keys": _text_list(runtime.get("env_keys"), limit=64),
+                "working_dir": _optional_text(runtime.get("working_dir"), 1_024),
+                "user": _optional_text(runtime.get("user"), 512),
+                "ports": _text_list(runtime.get("ports"), limit=64),
+                "volumes": _text_list(runtime.get("volumes"), limit=64),
+                "layers": [
+                    {
+                        "ordinal": _nonnegative_integer(layer.get("ordinal")) or 0,
+                        "digest": _optional_text(layer.get("digest"), 128),
+                        "media_type": _optional_text(layer.get("media_type"), 256),
+                        "declared_size": _nonnegative_integer(
+                            layer.get("declared_size")
+                        ),
+                        "archive_path": _optional_text(
+                            layer.get("archive_path"), 1_024
+                        ),
+                    }
+                    for layer in _mapping_items(item.get("layers"))[:32]
+                ],
+            }
+        )
+    return {
+        "selected": True,
+        "status": _optional_text(record.get("status"), 64) or "unknown",
+        "counts": {
+            key: _nonnegative_integer(counts.get(key)) or 0
+            for key in ("images", "references", "layers", "environment_keys")
+        },
+        "images": images,
+        "gaps": _text_list(record.get("gaps"), limit=32),
+        "diagnostics": [
+            {
+                "code": _text(item.get("code"), 128),
+                "location": _text(item.get("location"), 1_024),
+                "message": _text(item.get("message"), 512),
+            }
+            for item in _mapping_items(record.get("diagnostics"))[:32]
+        ],
+        "limits_hit": _text_list(record.get("limits_hit"), limit=32),
+        "warnings": _text_list(record.get("warnings"), limit=16),
+        "stop_reason": _optional_text(record.get("stop_reason"), 256),
+    }
+
+
+def _project_mobile(value: object) -> dict[str, object] | None:
+    record = _mapping(value)
+    if record.get("selected") is not True:
+        return None
+    counts = _mapping(record.get("counts"))
+    application = _mapping(record.get("application"))
+    permissions = _mapping(application.get("permissions"))
+    ats = _mapping(application.get("ats"))
+    security = _mapping(record.get("security"))
+    signing = _mapping(security.get("signing"))
+    executable_encryption = _mapping(security.get("main_executable_encryption"))
+
+    def paths(field: str) -> list[str]:
+        return [
+            _text(item.get("path"), 1_024)
+            for item in _mapping_items(record.get(field))[:32]
+        ]
+
+    return {
+        "selected": True,
+        "status": _optional_text(record.get("status"), 64) or "unknown",
+        "platform": _optional_text(record.get("platform"), 64),
+        "packaging": _optional_text(record.get("packaging"), 64),
+        "counts": {
+            key: _nonnegative_integer(counts.get(key)) or 0
+            for key in (
+                "metadata_documents",
+                "extensions",
+                "frameworks",
+                "native_libraries",
+                "dex_files",
+                "android_modules",
+                "members_skipped",
+            )
+        },
+        "application": {
+            "bundle_id": _optional_text(application.get("bundle_id"), 512),
+            "name": _optional_text(application.get("display_name"), 512)
+            or _optional_text(application.get("name"), 512),
+            "version": _optional_text(application.get("version"), 256),
+            "build_version": _optional_text(application.get("build_version"), 256),
+            "minimum_os": _optional_text(application.get("minimum_os"), 256),
+            "executable": _optional_text(application.get("executable"), 512),
+            "url_schemes": _text_list(application.get("url_schemes"), limit=32),
+            "permission_keys": _text_list(
+                permissions.get("usage_description_keys"), limit=64
+            ),
+            "ats_status": _optional_text(ats.get("status"), 128),
+            "background_modes": _text_list(
+                application.get("background_modes"), limit=32
+            ),
+        },
+        "security": {
+            "signing_status": _optional_text(signing.get("status"), 128),
+            "signing_validation": _optional_text(signing.get("validation"), 128),
+            "main_executable_encryption": _optional_text(
+                executable_encryption.get("status"), 128
+            ),
+        },
+        "frameworks": paths("frameworks"),
+        "native_libraries": paths("native_libraries"),
+        "dex_files": paths("dex_files"),
+        "extensions": paths("extensions"),
+        "gaps": _text_list(record.get("gaps"), limit=64),
+        "limits_hit": _text_list(record.get("limits_hit"), limit=32),
+        "skipped_records_omitted": _nonnegative_integer(
+            record.get("skipped_records_omitted")
+        )
+        or 0,
+        "warnings": _text_list(record.get("warnings"), limit=16),
+        "stop_reason": _optional_text(record.get("stop_reason"), 256),
     }
 
 
@@ -513,9 +791,7 @@ def _project_finding(record: dict[str, Any]) -> dict[str, object]:
         "status": _text(record.get("status"), 64),
         "severity": _text(record.get("severity"), 64),
         "entity_ids": _text_list(record.get("entity_ids"), limit=MAX_LIST_ITEMS),
-        "evidence_ids": _text_list(
-            record.get("evidence_ids"), limit=MAX_LIST_ITEMS
-        ),
+        "evidence_ids": _text_list(record.get("evidence_ids"), limit=MAX_LIST_ITEMS),
         "details": details,
         "details_truncated": isinstance(original, str) and len(original) > len(details),
     }
@@ -675,7 +951,11 @@ def _b64(value: bytes) -> str:
 
 
 def _unb64(value: str) -> bytes:
-    if not value or any(character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for character in value):
+    if not value or any(
+        character
+        not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        for character in value
+    ):
         raise ValueError("invalid base64url")
     padding = "=" * (-len(value) % 4)
     return base64.b64decode(value + padding, altchars=b"-_", validate=True)
