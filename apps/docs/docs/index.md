@@ -67,6 +67,7 @@ does not mean every deeper analyser exists for it.
 
 | Subject | Input | Current depth and boundary |
 | --- | --- | --- |
+| Two software releases | Two distinct case-attached artifacts with completed analyses; depth-one decomposition receipts add shipped-member scope | Evidence-preserving comparison of exact anchors, verified top-level archive-member hashes/sizes, recovered manifest/static/container/mobile fields, observed deltas, comparable methods, coverage gaps, and next bounded checks. Partial member coverage suppresses unsafe absence claims. Member hashes do not explain source semantics; SBOM/advisory applicability, reachability, runtime behaviour, and policy approval remain unknown |
 | Website or web app | Concrete domain | Depth 1: system-resolver A/AAAA and an explicitly selected, bounded HTTPS-root observation; selected headers/TLS facts; referenced scripts/styles/manifests/icons/origins; inline hashes; narrow technology indications. References are not fetched; no crawl, browser execution, port scan, or backend access |
 | Live server or device | Domain or lawfully supplied software/firmware | Public HTTPS edge or offline byte analysis only. No login, service/OS enumeration, network discovery, origin attribution, or control |
 | Deployed frontend | Concrete domain | Depth 1 reference inventory from the returned root HTML only. No bundle/source-map retrieval, JavaScript execution, rendered DOM, route/API discovery, or source recovery |
@@ -126,8 +127,12 @@ assess. Case databases and derived artifacts can contain sensitive material.
 
 ## Choose a first path
 
-- See how evidence and gaps appear in the [interactive public case](/demo),
-  then [reproduce it locally](/docs/getting-started).
+- See a real release comparison and public technical-OSINT evidence in the
+  [interactive replays](/demo).
+- To reproduce the OSINT replay locally, follow the
+  [Juice Shop investigation tutorial](/docs/getting-started).
+- Comparing an accepted build with a candidate: follow the real
+  [urllib3 release-comparison tutorial](/docs/release-comparison).
 - Holding a package, source archive, mobile/container file, or binary: read
   [artifact analysis](/docs/artifact-analysis).
 - Starting from a domain, CVE, or GitHub repository: read

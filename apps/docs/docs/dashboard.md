@@ -9,9 +9,9 @@ The dashboard is a packaged React and TypeScript workbench for reading one
 local case. It is not the GitHub Pages site and it is not a hosted multi-user
 application.
 
-The public [OWASP Juice Shop example](/demo) is a separate static guided replay
-of a sanitised reference case. It is useful for learning what Resurgam records,
-but it cannot collect a target, open your local case, or replace the private
+The public [release-comparison and technical-OSINT replays](/demo) are separate
+static guided examples. They are useful for learning what Resurgam records,
+but they cannot collect a target, open your local case, or replace the private
 dashboard described here.
 
 ## Launch it
@@ -32,13 +32,14 @@ serves packaged assets plus allowlisted `GET` endpoints. The browser consumes
 the token from the URL fragment, removes it from browser history, and retains
 it only in memory.
 
-## Five views
+## Six views
 
 | View | Question it answers |
 | --- | --- |
 | Overview | What is in this case, by count and type, including subjects, claims, and coverage states? |
 | Graph | Which entity snapshots are connected, and what does the evidence history say about the stable subject behind a selected node? |
 | Artifacts | What bytes and analysis results are attached, which npm/Python, container, or mobile metadata was recovered, which gaps remain, and which tools ran? |
+| Release comparisons | Which fields changed between two exact analysed artifacts, what evidence supports each delta, and which coverage or verification gates remain unknown? |
 | Findings | Which analyst or collector claims exist, with what state and evidence? |
 | Evidence | Which observations and immutable tool receipts support the graph? |
 
@@ -55,6 +56,16 @@ The package summary reports what npm/Python metadata declared. It does not
 assert that a dependency or framework ran, was deployed, or is vulnerable.
 Likewise, container ports/commands and mobile URL schemes/security material are
 shipped metadata or structure, not observed runtime behaviour or validation.
+
+The **Release comparisons** view is populated by `resurgam artifact compare`.
+It shows exact baseline/candidate and analysis digests, treats the analyst's
+free-text question as non-adjudicated context, and separates observed deltas
+from coverage. A partial or unavailable dimension cannot support an absence
+claim. The independent-behaviour gate remains `not run` until a compatible
+differential execution result is explicitly attached; a static zero-delta
+result is not safety or behavioural equivalence. The current view is a release
+review, not a typed policy-decision engine. Follow the
+[release-comparison tutorial](/docs/release-comparison) for a real example.
 
 ## Open a subject dossier
 

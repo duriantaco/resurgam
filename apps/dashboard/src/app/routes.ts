@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 
-export const VIEW_KEYS = ["overview", "graph", "artifacts", "findings", "evidence"] as const;
+export const VIEW_KEYS = [
+  "overview",
+  "comparisons",
+  "graph",
+  "artifacts",
+  "findings",
+  "evidence",
+] as const;
 export type ViewKey = (typeof VIEW_KEYS)[number];
 
 export function parseView(search: string): ViewKey {
   const candidate = new URLSearchParams(search).get("view");
+  // Preserve links published before the view was named for what it actually
+  // presents: comparisons, not typed approval decisions.
+  if (candidate === "decisions") {
+    return "comparisons";
+  }
   return VIEW_KEYS.find((view) => view === candidate) ?? "overview";
 }
 

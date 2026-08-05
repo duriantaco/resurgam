@@ -126,6 +126,10 @@
   padding: clamp(3rem, 7vw, 6rem) 0;
 }
 
+.demoSection + .demoSection {
+  border-top: 1px solid var(--page-line);
+}
+
 .sectionIntro {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.6fr);

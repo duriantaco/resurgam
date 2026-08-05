@@ -27,6 +27,7 @@ export function DashboardShell({
 }: DashboardShellProps) {
   const navigation: readonly NavigationItem[] = [
     { key: "overview", label: "Case overview", shortLabel: "Overview" },
+    { key: "comparisons", label: "Release comparisons", shortLabel: "Comparisons" },
     {
       key: "graph",
       label: "Knowledge graph",

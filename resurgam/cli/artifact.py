@@ -10,6 +10,7 @@ from resurgam.intelligence import CaseStore
 from resurgam.intelligence.decomposition import DecompositionLimits
 from resurgam.intelligence.operations import (
     analyse_case_artifact,
+    compare_case_artifacts,
     decompose_case_artifact,
     get_case_artifact,
     ingest_case_artifact,
@@ -79,6 +80,54 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
     )
     _add_case_arguments(analyse)
     analyse.set_defaults(handler=run)
+
+    compare = commands.add_parser(
+        "compare",
+        help=(
+            "Compare two exact analyzed artifacts and record a conservative "
+            "release-review result."
+        ),
+    )
+    compare.add_argument("baseline", help="Baseline artifact digest or entity ID.")
+    compare.add_argument("candidate", help="Candidate artifact digest or entity ID.")
+    compare.add_argument(
+        "--question",
+        default="What changed between the supplied artifacts?",
+        help=(
+            "Analyst review context preserved with the evidence; free text is "
+            "not automatically adjudicated."
+        ),
+    )
+    compare.add_argument(
+        "--baseline-analysis",
+        help="Analysis entity, key, or result digest when the baseline has several.",
+    )
+    compare.add_argument(
+        "--candidate-analysis",
+        help="Analysis entity, key, or result digest when the candidate has several.",
+    )
+    compare.add_argument(
+        "--baseline-decomposition",
+        help=(
+            "Depth-one decomposition entity, key, or receipt digest when the "
+            "baseline has several."
+        ),
+    )
+    compare.add_argument(
+        "--candidate-decomposition",
+        help=(
+            "Depth-one decomposition entity, key, or receipt digest when the "
+            "candidate has several."
+        ),
+    )
+    compare.add_argument(
+        "--max-changes",
+        type=int,
+        default=2_000,
+        help="Maximum observed field deltas retained in the case record (default: 2000).",
+    )
+    _add_case_arguments(compare)
+    compare.set_defaults(handler=run)
 
     decompose = commands.add_parser(
         "decompose",
@@ -152,6 +201,18 @@ def run(args: argparse.Namespace) -> int:
                 ghidra_timeout=args.ghidra_timeout,
                 tool_image=args.tool_image,
                 ghidra_image=args.ghidra_image,
+            )
+        elif args.artifact_command == "compare":
+            result = compare_case_artifacts(
+                case,
+                args.baseline,
+                args.candidate,
+                question=args.question,
+                baseline_analysis=args.baseline_analysis,
+                candidate_analysis=args.candidate_analysis,
+                baseline_decomposition=args.baseline_decomposition,
+                candidate_decomposition=args.candidate_decomposition,
+                max_changes=args.max_changes,
             )
         elif args.artifact_command == "decompose":
             result = decompose_case_artifact(
@@ -297,6 +358,49 @@ def run(args: argparse.Namespace) -> int:
             print(f"Coverage:    {coverage['capability']} ({coverage['status']})")
             for gap in coverage["gaps"]:
                 print(f"  Gap:       {gap}")
+    elif args.artifact_command == "compare":
+        comparison = result["comparison"]
+        properties = comparison["properties"]
+        disposition = properties["disposition"]
+        totals = {
+            kind: sum(
+                int(dimension["counts"][kind]) for dimension in properties["dimensions"]
+            )
+            for kind in ("added", "removed", "modified")
+        }
+        print(f"Outcome:     {disposition['status']}")
+        print(f"Summary:     {disposition['summary']}")
+        print(f"Question:    {properties['question_status']} review context")
+        print(f"Caveat:      {disposition['caveat']}")
+        print(f"Status:      {properties['status']}")
+        print(f"Baseline:    sha256:{properties['baseline']['sha256']}")
+        print(f"Candidate:   sha256:{properties['candidate']['sha256']}")
+        print(
+            "Changes:     "
+            f"{totals['added']} added, {totals['removed']} removed, "
+            f"{totals['modified']} modified"
+        )
+        change_counts = properties.get("change_counts", {})
+        observed = int(change_counts.get("observed", len(properties["changes"])))
+        retained = int(change_counts.get("retained", len(properties["changes"])))
+        print(f"Evidence rows: {retained} retained of {observed} observed")
+        if properties.get("truncated", {}).get("changes") is True:
+            print("Truncated:   yes — inspect the versioned JSON receipt for bounds")
+        for dimension in properties["dimensions"]:
+            methodology = dimension.get("methodology", {})
+            print(
+                f"Coverage:    {dimension['label']} "
+                f"({dimension['change_status']}; "
+                f"{dimension['coverage_status']}; "
+                f"method {methodology.get('status', 'unknown')})"
+            )
+            for gap in dimension["gaps"]:
+                print(f"  Gap:       {gap}")
+        print(
+            "Verification: "
+            + ("not run" if properties.get("verification") is None else "recorded")
+        )
+        print(f"Evidence:    {result['raw_path']}")
     elif args.artifact_command == "decompose":
         receipt = result["receipt"]
         print(f"Status:      {receipt['status']}")

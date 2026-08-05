@@ -58,12 +58,15 @@ jobs:
           test -s build/demo.html
           test -s build/docs/getting-started.html
           test -s build/docs/artifact-analysis.html
+          test -s build/docs/release-comparison.html
           test -s build/.nojekyll
           test -n "$(find build/assets -type f -name '*.js' -print -quit)"
           test -n "$(find build/assets -type f -name '*.css' -print -quit)"
           test -z "$(find build -type f -name '*.map' -print -quit)"
           grep -Fq "${RESURGAM_DOCS_BASE}assets/" build/index.html
           grep -Fq 'public-investigation-demo' build/demo.html
+          grep -Fq 'urllib3 2.6.3' build/demo.html
+          grep -Fq 'Compare two software releases' build/docs/release-comparison.html
           if grep -RIlE 'PLAN\.md|OSINT_PLAN|REAL_REPOSITORY_AUDIT' build; then
             exit 1
           fi

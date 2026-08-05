@@ -31,6 +31,18 @@ MAX_SUBJECT_SNAPSHOTS = 128
 MAX_CLAIM_VALUE_BYTES = 8 * 1024
 MAX_DOSSIER_SOURCE_CLAIMS = 4_096
 MAX_DOSSIER_SOURCE_COVERAGE = 1_024
+MAX_COMPARISON_DIMENSIONS = 16
+MAX_COMPARISON_CHANGES = 12
+MAX_COMPARISON_NEXT_STEPS = 8
+MAX_COMPARISON_EVIDENCE_IDS = 8
+MAX_COMPARISON_GAPS = 8
+MAX_COMPARISON_METHODOLOGY_ANALYZERS = 8
+MAX_COMPARISON_VALUE_BYTES = 2 * 1024
+MAX_COMPARISON_PAGE_SIZE = 10
+MAX_COMPARISON_RECORD_BYTES = 160 * 1024
+MAX_COMPARISON_OBSERVED_CHANGES = 1_000_000_000
+MAX_COMPARISON_RETAINED_CHANGES = 10_000
+MAX_COMPARISON_RETAINED_BYTES = 4 * 1024 * 1024
 
 # Subject dossiers deliberately expose only analyst-useful, non-secret fields.
 # Full values remain available in the authenticated local case export.
@@ -44,15 +56,11 @@ _SAFE_SUBJECT_PROPERTIES: dict[str, frozenset[str]] = {
             "status",
         }
     ),
-    "artifact": frozenset(
-        {"architecture", "format", "media_type", "sha256", "size"}
-    ),
+    "artifact": frozenset({"architecture", "format", "media_type", "sha256", "size"}),
     "container-image": frozenset(
         {"architecture", "config_digest", "created", "image_digest", "os"}
     ),
-    "container-layer": frozenset(
-        {"declared_size", "digest", "media_type", "ordinal"}
-    ),
+    "container-layer": frozenset({"declared_size", "digest", "media_type", "ordinal"}),
     "decomposition": frozenset(
         {"archive_kind", "artifact_sha256", "counts", "status", "stop_reason"}
     ),
@@ -64,9 +72,7 @@ _SAFE_SUBJECT_PROPERTIES: dict[str, frozenset[str]] = {
     "package": frozenset(
         {"ecosystem", "name", "private", "purl", "requires_runtime", "version"}
     ),
-    "package-manifest": frozenset(
-        {"ecosystem", "kind", "path", "sha256", "status"}
-    ),
+    "package-manifest": frozenset({"ecosystem", "kind", "path", "sha256", "status"}),
     "release": frozenset(
         {
             "created_at",
@@ -78,9 +84,7 @@ _SAFE_SUBJECT_PROPERTIES: dict[str, frozenset[str]] = {
             "url",
         }
     ),
-    "release-asset": frozenset(
-        {"content_type", "digest", "download_count", "size"}
-    ),
+    "release-asset": frozenset({"content_type", "digest", "download_count", "size"}),
     "repository": frozenset({"provider"}),
     "technology": frozenset({"category", "name"}),
     "tls-certificate": frozenset(
@@ -91,9 +95,7 @@ _SAFE_SUBJECT_PROPERTIES: dict[str, frozenset[str]] = {
         {"modified", "published", "schema_version", "withdrawn"}
     ),
     "web-origin": frozenset({"fetched"}),
-    "web-resource": frozenset(
-        {"fetched", "kind", "same_origin", "sha256", "url"}
-    ),
+    "web-resource": frozenset({"fetched", "kind", "same_origin", "sha256", "url"}),
     "web-service": frozenset(
         {
             "contact",
@@ -287,6 +289,28 @@ class DashboardRepository:
             schema="resurgam.dashboard.analyses-page.v1",
         )
 
+    def comparisons(self, page: PageRequest) -> dict[str, object]:
+        records = [
+            record
+            for record in self._snapshot()["entities"]
+            if record["kind"] == "artifact-comparison"
+        ]
+        # Comparison records carry bounded before/after evidence. A dedicated
+        # ten-record page keeps the worst-case publication below the server's
+        # 2 MiB response ceiling while preserving cursor pagination.
+        bounded_page = PageRequest(
+            limit=min(page.limit, MAX_COMPARISON_PAGE_SIZE),
+            cursor=page.cursor,
+        )
+        return self._page(
+            "comparisons",
+            records,
+            bounded_page,
+            filters={},
+            project=_project_comparison,
+            schema="resurgam.dashboard.comparisons-page.v1",
+        )
+
     def tool_runs(self, page: PageRequest) -> dict[str, object]:
         snapshot = self._snapshot()
         records: list[dict[str, object]] = []
@@ -455,9 +479,7 @@ class DashboardRepository:
             for link in graph["evidence_links"]["entities"]
             if str(link["entity_id"]) in entity_ids
         )
-        observations = {
-            str(record["id"]): record for record in graph["observations"]
-        }
+        observations = {str(record["id"]): record for record in graph["observations"]}
         history = sorted(
             (
                 _project_subject_history(observations[evidence_id])
@@ -470,8 +492,8 @@ class DashboardRepository:
             ),
             reverse=True,
         )
-        projected_claims, changed_claims, redacted_claims = (
-            _materialise_subject_claims(claims, subject_kind=subject.kind)
+        projected_claims, changed_claims, redacted_claims = _materialise_subject_claims(
+            claims, subject_kind=subject.kind
         )
         ordered_coverage = sorted(
             (_project_subject_coverage(item.to_dict()) for item in coverage),
@@ -735,12 +757,16 @@ def _claim_slot(
     return predicate, predicate
 
 
-def _bounded_claim_value(value: object) -> object:
+def _bounded_claim_value(
+    value: object,
+    *,
+    max_bytes: int = MAX_CLAIM_VALUE_BYTES,
+) -> object:
     try:
         encoded = canonical_json(value).encode("utf-8")
     except (TypeError, ValueError):
         return {"omitted": True, "reason": "invalid JSON value"}
-    if len(encoded) <= MAX_CLAIM_VALUE_BYTES:
+    if len(encoded) <= max_bytes:
         return value
     return {
         "omitted": True,
@@ -829,6 +855,251 @@ def _project_analysis(
         "container": _project_container(properties.get("container")),
         "mobile": _project_mobile(properties.get("mobile")),
         "ghidra": _project_ghidra(properties.get("ghidra")),
+    }
+
+
+def _project_comparison(record: dict[str, Any]) -> dict[str, object]:
+    properties = _mapping(record.get("properties"))
+    dimensions = _mapping_items(properties.get("dimensions"))
+    changes = _mapping_items(properties.get("changes"))
+    next_steps = _mapping_items(properties.get("next_steps"))
+    projected_changes = []
+    for item in _select_dimension_balanced_changes(
+        changes,
+        limit=MAX_COMPARISON_CHANGES,
+    ):
+        subject = _mapping(item.get("subject"))
+        projected_changes.append(
+            {
+                "id": _text(item.get("id"), 128),
+                "dimension": _text(item.get("dimension"), 128),
+                "kind": _text(item.get("kind"), 64),
+                "subject": {
+                    "kind": _text(subject.get("kind"), 128),
+                    "key": _text(subject.get("key"), 512),
+                    "label": _text(subject.get("label"), 512),
+                },
+                "before": _bounded_claim_value(
+                    item.get("before"), max_bytes=MAX_COMPARISON_VALUE_BYTES
+                ),
+                "after": _bounded_claim_value(
+                    item.get("after"), max_bytes=MAX_COMPARISON_VALUE_BYTES
+                ),
+                "evidence_ids": _text_list(
+                    item.get("evidence_ids"),
+                    limit=MAX_COMPARISON_EVIDENCE_IDS,
+                    text_limit=128,
+                ),
+            }
+        )
+    stored_truncation = _mapping(properties.get("truncated"))
+    change_counts = _project_comparison_change_counts(
+        properties.get("change_counts"),
+        retained_records=len(changes),
+    )
+    projected = {
+        "id": _text(record.get("id"), 128),
+        "report_sha256": _optional_text(properties.get("report_sha256"), 64),
+        "label": _text(record.get("label"), 512),
+        "question": _text(properties.get("question"), 2_048),
+        # Comparison v1 predates the explicit question classification. Its
+        # free-text question was always review context, never a policy verdict.
+        "question_status": _text(properties.get("question_status"), 64)
+        or "context-only",
+        "created_at": _text(properties.get("created_at"), 128),
+        "status": _text(properties.get("status"), 64),
+        "baseline": _project_comparison_anchor(properties.get("baseline")),
+        "candidate": _project_comparison_anchor(properties.get("candidate")),
+        "disposition": _project_comparison_disposition(properties.get("disposition")),
+        "dimensions": [
+            _project_comparison_dimension(item)
+            for item in dimensions[:MAX_COMPARISON_DIMENSIONS]
+        ],
+        "changes": projected_changes,
+        "change_counts": change_counts,
+        "verification": None,
+        "next_steps": [
+            {
+                "capability": _text(item.get("capability"), 256),
+                "reason": _text(item.get("reason"), 1_024),
+                "command": _text(item.get("command"), 2_048),
+            }
+            for item in next_steps[:MAX_COMPARISON_NEXT_STEPS]
+        ],
+        "truncated": {
+            "dimensions": len(dimensions) > MAX_COMPARISON_DIMENSIONS,
+            "changes": stored_truncation.get("changes") is True
+            or len(changes) > MAX_COMPARISON_CHANGES
+            or change_counts["observed"] > change_counts["retained"],
+            "next_steps": len(next_steps) > MAX_COMPARISON_NEXT_STEPS,
+        },
+    }
+    if len(canonical_json(projected).encode("utf-8")) <= MAX_COMPARISON_RECORD_BYTES:
+        return projected
+
+    # Escape-heavy source strings can expand after JSON encoding. Preserve the
+    # fixed A/B anchors and observed outcome, but omit variable-length lists
+    # rather than letting the complete API response exceed its hard ceiling.
+    return {
+        **projected,
+        "dimensions": [],
+        "changes": [],
+        "next_steps": [],
+        "truncated": {
+            "dimensions": bool(dimensions),
+            "changes": bool(changes) or stored_truncation.get("changes") is True,
+            "next_steps": bool(next_steps),
+        },
+    }
+
+
+def _select_dimension_balanced_changes(
+    changes: list[dict[str, Any]],
+    *,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Select a bounded cross-section without starving later dimensions."""
+
+    if limit <= 0 or not changes:
+        return []
+
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    for change in changes:
+        dimension = _text(change.get("dimension"), 128)
+        buckets.setdefault(dimension, []).append(change)
+
+    selected: list[dict[str, Any]] = []
+    offset = 0
+    while len(selected) < limit:
+        advanced = False
+        for bucket in buckets.values():
+            if offset >= len(bucket):
+                continue
+            selected.append(bucket[offset])
+            advanced = True
+            if len(selected) == limit:
+                break
+        if not advanced:
+            break
+        offset += 1
+    return selected
+
+
+def _project_comparison_anchor(value: object) -> dict[str, object]:
+    record = _mapping(value)
+    return {
+        "artifact_id": _text(record.get("artifact_id"), 128),
+        "analysis_id": _text(record.get("analysis_id"), 128),
+        "label": _text(record.get("label"), 512),
+        "sha256": _text(record.get("sha256"), 64),
+        "result_sha256": _text(record.get("result_sha256"), 64),
+        "evidence_ids": _text_list(
+            record.get("evidence_ids"),
+            limit=MAX_COMPARISON_EVIDENCE_IDS,
+            text_limit=128,
+        ),
+        "observed_at": _optional_text(record.get("observed_at"), 128),
+    }
+
+
+def _project_comparison_disposition(value: object) -> dict[str, object]:
+    record = _mapping(value)
+    status = _text(record.get("status"), 64)
+    status = {
+        "material-change-observed": "observed-field-delta",
+        "no-material-change-observed": "no-observed-field-delta",
+    }.get(status, status)
+    return {
+        "status": status,
+        "summary": _text(record.get("summary"), 2_048),
+        "caveat": _text(record.get("caveat"), 2_048),
+    }
+
+
+def _project_comparison_dimension(value: Mapping[str, Any]) -> dict[str, object]:
+    counts = _mapping(value.get("counts"))
+    return {
+        "id": _text(value.get("id"), 128),
+        "label": _text(value.get("label"), 512),
+        "change_status": _text(value.get("change_status"), 64),
+        "coverage_status": _text(value.get("coverage_status"), 64),
+        "counts": {
+            name: _nonnegative_integer(counts.get(name)) or 0
+            for name in ("added", "removed", "modified")
+        },
+        "evidence_ids": _text_list(
+            value.get("evidence_ids"),
+            limit=MAX_COMPARISON_EVIDENCE_IDS,
+            text_limit=128,
+        ),
+        "methodology": _project_comparison_methodology(value.get("methodology")),
+        "gaps": _text_list(
+            value.get("gaps"), limit=MAX_COMPARISON_GAPS, text_limit=512
+        ),
+    }
+
+
+def _project_comparison_methodology(value: object) -> dict[str, object]:
+    record = _mapping(value)
+    status = _text(record.get("status"), 64)
+    if status not in {
+        "comparable",
+        "incompatible",
+        "unavailable",
+        "not-applicable",
+        "not-run",
+        "direct",
+    }:
+        status = "unavailable"
+    return {
+        "status": status,
+        "baseline": _project_comparison_methodology_side(record.get("baseline")),
+        "candidate": _project_comparison_methodology_side(record.get("candidate")),
+    }
+
+
+def _project_comparison_methodology_side(value: object) -> dict[str, object] | None:
+    if not isinstance(value, dict):
+        return None
+    analyzers = _mapping_items(value.get("analyzers"))
+    return {
+        "sha256": _optional_text(value.get("sha256"), 64),
+        "analyzers": [
+            {
+                "name": _text(analyzer.get("name"), 128),
+                "version": _text(analyzer.get("version"), 128),
+                "tool_sha256": _optional_text(analyzer.get("tool_sha256"), 64),
+                "limits_sha256": _optional_text(analyzer.get("limits_sha256"), 64),
+            }
+            for analyzer in analyzers[:MAX_COMPARISON_METHODOLOGY_ANALYZERS]
+        ],
+        "truncated": len(analyzers) > MAX_COMPARISON_METHODOLOGY_ANALYZERS,
+    }
+
+
+def _project_comparison_change_counts(
+    value: object,
+    *,
+    retained_records: int,
+) -> dict[str, object]:
+    record = _mapping(value)
+    retained_fallback = min(retained_records, MAX_COMPARISON_RETAINED_CHANGES)
+    retained = _bounded_nonnegative_integer(
+        record.get("retained"), MAX_COMPARISON_RETAINED_CHANGES
+    )
+    retained = max(retained_fallback, retained or 0)
+    observed = _bounded_nonnegative_integer(
+        record.get("observed"), MAX_COMPARISON_OBSERVED_CHANGES
+    )
+    observed = max(retained, observed or 0)
+    retained_bytes = _bounded_nonnegative_integer(
+        record.get("retained_serialized_bytes"),
+        MAX_COMPARISON_RETAINED_BYTES,
+    )
+    return {
+        "observed": observed,
+        "retained": retained,
+        "retained_serialized_bytes": retained_bytes,
     }
 
 
@@ -1264,6 +1535,13 @@ def _nonnegative_integer(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     return None
+
+
+def _bounded_nonnegative_integer(value: object, maximum: int) -> int | None:
+    integer = _nonnegative_integer(value)
+    if integer is None or integer > maximum:
+        return None
+    return integer
 
 
 def _integer_or_none(value: object) -> int | None:

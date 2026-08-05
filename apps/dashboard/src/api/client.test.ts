@@ -61,6 +61,31 @@ describe("dashboard API client", () => {
     });
   });
 
+  it("loads bounded comparison publications from the selected case", async () => {
+    const request = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ items: [], page: {} }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const client = createApiClient({
+      token: TOKEN,
+      caseSlug: "release-review",
+      fetchImplementation: request as typeof fetch,
+    });
+
+    await client.getComparisons({ limit: 20, cursor: "next page" });
+
+    expect(request).toHaveBeenCalledOnce();
+    const [url, options] = request.mock.calls[0] ?? [];
+    expect(url).toBe("/api/v1/cases/release-review/comparisons?limit=20&cursor=next+page");
+    expect(options).toMatchObject({
+      method: "GET",
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+  });
+
   it("surfaces the bounded JSON error contract", async () => {
     const request = vi.fn(
       async () =>

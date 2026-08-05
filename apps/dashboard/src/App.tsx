@@ -6,6 +6,7 @@ import { DashboardShell } from "./app/DashboardShell";
 import { useViewRoute, type ViewKey } from "./app/routes";
 import { ErrorPanel, LoadingPanel } from "./components/ResourceState";
 import { ArtifactsView } from "./features/artifacts/ArtifactsView";
+import { DecisionsView } from "./features/decisions/DecisionsView";
 import { EvidenceView } from "./features/evidence/EvidenceView";
 import { FindingsView } from "./features/findings/FindingsView";
 import { GraphView } from "./features/graph/GraphView";
@@ -50,6 +51,8 @@ export function App({ caseSlug }: AppProps) {
 
 function ActiveView({ view, summary }: { readonly view: ViewKey; readonly summary: CaseSummary }) {
   switch (view) {
+    case "comparisons":
+      return <DecisionsView />;
     case "graph":
       return <GraphView />;
     case "artifacts":

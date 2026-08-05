@@ -51,7 +51,7 @@ export default function Home(): ReactNode {
                   className="button button--secondary button--lg"
                   to="/demo"
                 >
-                  Explore the Juice Shop case replay
+                  Explore the release + OSINT replays
                 </Link>
               </div>
             </div>

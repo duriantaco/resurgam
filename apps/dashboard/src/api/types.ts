@@ -45,12 +45,120 @@ export interface PageEnvelope<T> {
   readonly schema_version:
     | "resurgam.dashboard.artifacts-page.v1"
     | "resurgam.dashboard.analyses-page.v1"
+    | "resurgam.dashboard.comparisons-page.v1"
     | "resurgam.dashboard.findings-page.v1"
     | "resurgam.dashboard.observations-page.v1"
     | "resurgam.dashboard.tool-runs-page.v1";
   readonly case_slug: string;
   readonly items: readonly T[];
   readonly page: PageMetadata;
+}
+
+export type ComparisonRunStatus = "complete" | "partial" | "failed";
+
+export type ComparisonDispositionStatus =
+  | "observed-field-delta"
+  | "no-observed-field-delta"
+  | "inconclusive"
+  | "failed";
+
+export type ComparisonChangeStatus = "changed" | "no-observed-change" | "not-compared" | "failed";
+
+export type ComparisonMethodologyStatus =
+  | "comparable"
+  | "incompatible"
+  | "unavailable"
+  | "not-applicable"
+  | "not-run"
+  | "direct";
+
+export interface ComparisonMethodologySide {
+  readonly sha256: string | null;
+  readonly analyzers: readonly {
+    readonly name: string;
+    readonly version: string;
+    readonly tool_sha256: string | null;
+    readonly limits_sha256: string | null;
+  }[];
+  readonly truncated: boolean;
+}
+
+export interface ComparisonArtifactReference {
+  readonly artifact_id: string;
+  readonly analysis_id: string;
+  readonly label: string;
+  readonly sha256: string;
+  readonly result_sha256: string;
+  readonly evidence_ids: readonly string[];
+  readonly observed_at: string | null;
+}
+
+export interface ComparisonDimensionRecord {
+  readonly id: string;
+  readonly label: string;
+  readonly change_status: ComparisonChangeStatus;
+  readonly coverage_status: SubjectCoverageStatus;
+  readonly counts: {
+    readonly added: number;
+    readonly removed: number;
+    readonly modified: number;
+  };
+  readonly evidence_ids: readonly string[];
+  readonly methodology: {
+    readonly status: ComparisonMethodologyStatus;
+    readonly baseline: ComparisonMethodologySide | null;
+    readonly candidate: ComparisonMethodologySide | null;
+  };
+  readonly gaps: readonly string[];
+}
+
+export interface ComparisonChangeRecord {
+  readonly id: string;
+  readonly dimension: string;
+  readonly kind: "added" | "removed" | "modified";
+  readonly subject: {
+    readonly kind: string;
+    readonly key: string;
+    readonly label: string;
+  };
+  readonly before: unknown | null;
+  readonly after: unknown | null;
+  readonly evidence_ids: readonly string[];
+}
+
+export interface ComparisonRecord {
+  readonly id: string;
+  readonly report_sha256: string | null;
+  readonly label: string;
+  readonly question: string;
+  readonly question_status: "context-only";
+  readonly created_at: string;
+  readonly status: ComparisonRunStatus;
+  readonly baseline: ComparisonArtifactReference;
+  readonly candidate: ComparisonArtifactReference;
+  readonly disposition: {
+    readonly status: ComparisonDispositionStatus;
+    readonly summary: string;
+    readonly caveat: string;
+  };
+  readonly dimensions: readonly ComparisonDimensionRecord[];
+  readonly changes: readonly ComparisonChangeRecord[];
+  readonly change_counts: {
+    readonly observed: number;
+    readonly retained: number;
+    readonly retained_serialized_bytes: number | null;
+  };
+  readonly verification: null;
+  readonly next_steps: readonly {
+    readonly capability: string;
+    readonly reason: string;
+    readonly command: string;
+  }[];
+  readonly truncated: {
+    readonly dimensions: boolean;
+    readonly changes: boolean;
+    readonly next_steps: boolean;
+  };
 }
 
 export interface EntityRecord {
