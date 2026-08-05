@@ -283,6 +283,7 @@ class OSINTCLITests(unittest.TestCase):
         )
         self.assertTrue((analysis_output / "static" / "binary.json").is_file())
         self.assertTrue((analysis_output / "static" / "strings.json").is_file())
+
         self.assertTrue((analysis_output / "receipts" / "static.json").is_file())
 
         graph = self.invoke_json(
@@ -440,6 +441,110 @@ class OSINTCLITests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertEqual(stdout, "")
         self.assertIn("not attached", stderr)
+
+    def test_artifact_compare_publishes_a_release_decision(self) -> None:
+        slug = self.create_case("Release comparison CLI")
+        baseline_directory = self.root / "baseline"
+        candidate_directory = self.root / "candidate"
+        baseline_directory.mkdir()
+        candidate_directory.mkdir()
+        baseline = baseline_directory / "package.json"
+        candidate = candidate_directory / "package.json"
+        baseline.write_text(
+            '{"name":"owned-cli","version":"1.0.0","dependencies":{"react":"^18"}}',
+            encoding="utf-8",
+        )
+        candidate.write_text(
+            '{"name":"owned-cli","version":"1.1.0","dependencies":{"react":"^19"}}',
+            encoding="utf-8",
+        )
+        baseline_result = self.invoke_json(
+            [
+                "artifact",
+                "analyse",
+                str(baseline),
+                "--case",
+                slug,
+                "--workspace",
+                str(self.workspace),
+            ]
+        )
+        candidate_result = self.invoke_json(
+            [
+                "artifact",
+                "analyse",
+                str(candidate),
+                "--case",
+                slug,
+                "--workspace",
+                str(self.workspace),
+            ]
+        )
+
+        compare_arguments = [
+            "artifact",
+            "compare",
+            baseline_result["artifact"]["properties"]["sha256"],
+            candidate_result["artifact"]["properties"]["sha256"],
+            "--question",
+            "Did the declared dependency change?",
+            "--case",
+            slug,
+            "--workspace",
+            str(self.workspace),
+        ]
+        compared = self.invoke_json(compare_arguments)
+
+        report = compared["comparison"]["properties"]
+        self.assertEqual(report["question"], "Did the declared dependency change?")
+        self.assertEqual(
+            report["disposition"]["status"],
+            "observed-field-delta",
+        )
+        self.assertIsNone(report["verification"])
+        self.assertTrue(compared["coverage"])
+
+        status, stdout, stderr = self.invoke(compare_arguments)
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("Question:    context-only review context", stdout)
+        self.assertIn("Caveat:", stdout)
+        self.assertIn("Evidence rows:", stdout)
+        self.assertIn("method comparable", stdout)
+        self.assertIn("Verification: not run", stdout)
+
+    def test_artifact_compare_forwards_explicit_decomposition_selectors(self) -> None:
+        slug = self.create_case("Comparison decomposition selectors")
+        with mock.patch(
+            "resurgam.cli.artifact.compare_case_artifacts",
+            return_value={"selected": True},
+        ) as compare:
+            result = self.invoke_json(
+                [
+                    "artifact",
+                    "compare",
+                    "baseline-reference",
+                    "candidate-reference",
+                    "--baseline-decomposition",
+                    "baseline-receipt",
+                    "--candidate-decomposition",
+                    "candidate-receipt",
+                    "--case",
+                    slug,
+                    "--workspace",
+                    str(self.workspace),
+                ]
+            )
+
+        self.assertEqual(result, {"selected": True})
+        self.assertEqual(
+            compare.call_args.kwargs["baseline_decomposition"],
+            "baseline-receipt",
+        )
+        self.assertEqual(
+            compare.call_args.kwargs["candidate_decomposition"],
+            "candidate-receipt",
+        )
 
     def test_case_reconstruction_plan_is_ready_bounded_and_execution_free(
         self,

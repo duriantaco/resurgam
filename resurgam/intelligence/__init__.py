@@ -31,6 +31,10 @@ from resurgam.intelligence.container_images import (
     ContainerInventoryResult,
     analyse_container_archive,
 )
+from resurgam.intelligence.comparison import (
+    ARTIFACT_COMPARISON_SCHEMA,
+    build_artifact_comparison,
+)
 from resurgam.intelligence.ecosystem_graph import (
     ECOSYSTEM_GRAPH_SCHEMA,
     EcosystemGraphResult,
@@ -119,6 +123,7 @@ __all__ = [
     "AnalysisStore",
     "AnalysisTreeEntry",
     "AnalysisTreeManifest",
+    "ARTIFACT_COMPARISON_SCHEMA",
     "CASE_RECONSTRUCTION_PLAN_SCHEMA",
     "CASE_RECONSTRUCTION_REQUEST_SCHEMA",
     "CaseReconstructionPlan",
@@ -189,6 +194,7 @@ __all__ = [
     "analyse_container_archive",
     "analyse_mobile_artifact",
     "build_agent",
+    "build_artifact_comparison",
     "decompose_artifact",
     "decompose_artifact_tree",
     "run_case_agent",

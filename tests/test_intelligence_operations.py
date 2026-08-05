@@ -12,10 +12,19 @@ import unittest
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from resurgam._json import canonical_json, stable_digest, strict_json_loads
-from resurgam.intelligence import CaseStore, Entity, Finding, Observation, Relationship
+from resurgam.intelligence import (
+    CaseStore,
+    DecompositionLimits,
+    Entity,
+    Finding,
+    Observation,
+    Relationship,
+)
+from resurgam.intelligence.analysis_store import AnalysisStore
 from resurgam.intelligence.collectors.base import (
     CollectionBatch,
     CollectorMetadata,
@@ -23,6 +32,8 @@ from resurgam.intelligence.collectors.base import (
 from resurgam.intelligence.operations import (
     analyse_case_artifact,
     commit_collection_batch,
+    compare_case_artifacts,
+    decompose_case_artifact,
     get_case_artifact,
     ingest_case_artifact,
     list_case_artifacts,
@@ -348,6 +359,28 @@ class IntelligenceOperationsTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def _prepare_comparison_artifacts(
+        self,
+        case: CaseStore,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+        baseline_source = self.workspace / "comparison-baseline.txt"
+        candidate_source = self.workspace / "comparison-candidate.txt"
+        baseline_source.write_bytes(b"baseline comparison payload\n")
+        candidate_source.write_bytes(b"candidate comparison payload\n")
+        baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+        candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+        baseline_analysis = analyse_case_artifact(
+            case,
+            baseline["artifact"]["sha256"],
+            clock=fixed_clock,
+        )
+        candidate_analysis = analyse_case_artifact(
+            case,
+            candidate["artifact"]["sha256"],
+            clock=fixed_clock,
+        )
+        return baseline, candidate, baseline_analysis, candidate_analysis
+
     def test_list_cases_is_empty_then_returns_stable_validated_summaries(
         self,
     ) -> None:
@@ -458,6 +491,52 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 case.root / "raw" / batch.collector.name / batch.observation.raw_sha256
             )
             self.assertFalse(raw_path.exists())
+
+    def test_raw_payload_reuse_rejects_mutable_or_hardlinked_files(self) -> None:
+        batch = collection_batch()
+        for unsafe_state in ("mutable", "hardlinked"):
+            with (
+                self.subTest(unsafe_state=unsafe_state),
+                CaseStore.create(
+                    self.workspace,
+                    f"Unsafe Raw Reuse {unsafe_state}",
+                ) as case,
+            ):
+                stored = commit_collection_batch(case, batch)
+                raw_path = case.root / stored["raw_path"]
+                if unsafe_state == "mutable":
+                    raw_path.chmod(0o600)
+                else:
+                    (case.root / "raw-payload-alias").hardlink_to(raw_path)
+
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "stored raw payload failed integrity checks",
+                ):
+                    commit_collection_batch(case, batch)
+
+    def test_raw_payload_publish_race_rejects_unsafe_reuse(self) -> None:
+        batch = collection_batch()
+        with CaseStore.create(self.workspace, "Unsafe Raw Publish Race") as case:
+
+            def publish_mutable_race(_source: Path, destination: Path) -> None:
+                destination.write_bytes(batch.raw_payload)
+                destination.chmod(0o600)
+                raise FileExistsError(destination)
+
+            with (
+                mock.patch(
+                    "resurgam.intelligence.operations.os.link",
+                    side_effect=publish_mutable_race,
+                ),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "stored raw payload failed integrity checks",
+                ),
+            ):
+                commit_collection_batch(case, batch)
+
+            self.assertEqual(case.summary()["counts"]["observations"], 0)
 
     def test_artifact_ingest_list_show_and_idempotent_graph_attachment(
         self,
@@ -734,6 +813,570 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 if link["evidence_id"] == first["observation_id"]
             }
             self.assertTrue(ecosystem_entity_ids.issubset(linked_entity_ids))
+
+    def test_artifact_comparison_records_scoped_release_changes_and_gaps(self) -> None:
+        baseline_source = self.workspace / "baseline.zip"
+        candidate_source = self.workspace / "candidate.zip"
+        with zipfile.ZipFile(baseline_source, "w") as archive:
+            archive.writestr(
+                "package/package.json",
+                json.dumps(
+                    {
+                        "name": "owned-widget",
+                        "version": "1.0.0",
+                        "dependencies": {"react": "^18.3.0"},
+                        "scripts": {"start": "node old.js"},
+                    },
+                    sort_keys=True,
+                ),
+            )
+        with zipfile.ZipFile(candidate_source, "w") as archive:
+            archive.writestr(
+                "package/package.json",
+                json.dumps(
+                    {
+                        "name": "owned-widget",
+                        "version": "1.1.0",
+                        "dependencies": {
+                            "react": "^19.1.0",
+                            "zod": "^4.0.0",
+                        },
+                        "scripts": {"start": "node new.js"},
+                    },
+                    sort_keys=True,
+                ),
+            )
+
+        with CaseStore.create(self.workspace, "Release Comparison") as case:
+            baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+            candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+            analyse_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            analyse_case_artifact(
+                case,
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            baseline_decomposition = decompose_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            candidate_decomposition = decompose_case_artifact(
+                case,
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+
+            first = compare_case_artifacts(
+                case,
+                baseline["artifact"]["sha256"],
+                candidate["artifact"]["sha256"],
+                question="Did the candidate change shipped dependencies?",
+                clock=fixed_clock,
+            )
+            second = compare_case_artifacts(
+                case,
+                baseline["artifact"]["sha256"],
+                candidate["artifact"]["sha256"],
+                question="Did the candidate change shipped dependencies?",
+                clock=fixed_clock,
+            )
+
+            self.assertEqual(second, first)
+            report = first["comparison"]["properties"]
+            self.assertEqual(
+                report["schema_version"],
+                "resurgam.artifact-comparison.v2",
+            )
+            self.assertEqual(
+                report["disposition"]["status"],
+                "observed-field-delta",
+            )
+            self.assertEqual(report["verification"], None)
+            dimensions = {item["id"]: item for item in report["dimensions"]}
+            self.assertEqual(dimensions["shipped-files"]["change_status"], "changed")
+            self.assertEqual(dimensions["shipped-files"]["coverage_status"], "complete")
+            self.assertEqual(
+                dimensions["shipped-files"]["evidence_ids"],
+                sorted(
+                    {
+                        baseline_decomposition["observation_id"],
+                        candidate_decomposition["observation_id"],
+                    }
+                ),
+            )
+            self.assertEqual(dimensions["composition"]["change_status"], "changed")
+            self.assertEqual(
+                dimensions["behavior"]["change_status"],
+                "not-compared",
+            )
+            self.assertEqual(
+                dimensions["behavior"]["coverage_status"],
+                "unavailable",
+            )
+            rendered = canonical_json(report)
+            self.assertIn("pkg:npm/zod", rendered)
+            self.assertIn("node old.js", rendered)
+            self.assertIn("node new.js", rendered)
+            self.assertNotIn('"safe"', rendered)
+            self.assertNotIn('"verified"', rendered)
+
+            graph = case.export_graph()
+            comparison_id = first["comparison"]["id"]
+            self.assertIn(
+                comparison_id,
+                {
+                    record["source_id"]
+                    for record in graph["relationships"]
+                    if record["predicate"].startswith("compares-")
+                },
+            )
+            derived_decompositions = {
+                record["target_id"]
+                for record in graph["relationships"]
+                if record["source_id"] == comparison_id
+                and record["predicate"] == "derived-from-decomposition"
+            }
+            self.assertEqual(
+                derived_decompositions,
+                {
+                    baseline_decomposition["decomposition"]["id"],
+                    candidate_decomposition["decomposition"]["id"],
+                },
+            )
+            self.assertTrue(
+                all(
+                    record["evidence_ids"] == [first["observation_id"]]
+                    for record in first["coverage"]
+                )
+            )
+
+    def test_artifact_comparison_requires_explicit_decomposition_when_ambiguous(
+        self,
+    ) -> None:
+        baseline_source = self.workspace / "ambiguous-baseline.zip"
+        candidate_source = self.workspace / "ambiguous-candidate.zip"
+        with zipfile.ZipFile(baseline_source, "w") as archive:
+            archive.writestr("package/value.txt", b"before\n")
+        with zipfile.ZipFile(candidate_source, "w") as archive:
+            archive.writestr("package/value.txt", b"after\n")
+
+        with CaseStore.create(self.workspace, "Ambiguous Decomposition") as case:
+            baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+            candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+            for artifact in (baseline, candidate):
+                analyse_case_artifact(
+                    case,
+                    artifact["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+            selected = decompose_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            decompose_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                limits=DecompositionLimits(max_entries=128),
+                clock=fixed_clock,
+            )
+            decompose_case_artifact(
+                case,
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+
+            with self.assertRaisesRegex(ValueError, "multiple depth-one"):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+            compared = compare_case_artifacts(
+                case,
+                baseline["artifact"]["sha256"],
+                candidate["artifact"]["sha256"],
+                baseline_decomposition=selected["decomposition"]["properties"][
+                    "receipt_sha256"
+                ],
+                clock=fixed_clock,
+            )
+            dimensions = {
+                item["id"]: item
+                for item in compared["comparison"]["properties"]["dimensions"]
+            }
+            self.assertEqual(dimensions["shipped-files"]["coverage_status"], "complete")
+
+    def test_artifact_comparison_rejects_tampered_decomposition_child_cas(
+        self,
+    ) -> None:
+        baseline_source = self.workspace / "child-baseline.zip"
+        candidate_source = self.workspace / "child-candidate.zip"
+        with zipfile.ZipFile(baseline_source, "w") as archive:
+            archive.writestr("member.txt", b"baseline\n")
+        with zipfile.ZipFile(candidate_source, "w") as archive:
+            archive.writestr("member.txt", b"candidate\n")
+
+        with CaseStore.create(self.workspace, "Tampered Decomposition Child") as case:
+            baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+            candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+            for artifact in (baseline, candidate):
+                analyse_case_artifact(
+                    case,
+                    artifact["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+            baseline_decomposition = decompose_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            decompose_case_artifact(
+                case,
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            child = baseline_decomposition["children"][0]["entity"]
+            stored = case.root / child["properties"]["stored_path"]
+            stored.chmod(0o600)
+            stored.write_bytes(b"tampered\n")
+            stored.chmod(0o400)
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "content-addressed artifact object failed integrity check",
+            ):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_binds_wheel_path_normalization_to_analysis(
+        self,
+    ) -> None:
+        baseline_source = self.workspace / "demo_pkg-1.0-py3-none-any.whl"
+        candidate_source = self.workspace / "demo_pkg-2.0-py3-none-any.whl"
+        wheel_document = (
+            "Wheel-Version: 1.0\n"
+            "Generator: resurgam-test\n"
+            "Root-Is-Purelib: true\n"
+            "Tag: py3-none-any\n"
+        )
+        for source, version in (
+            (baseline_source, "1.0"),
+            (candidate_source, "2.0"),
+        ):
+            root = f"demo_pkg-{version}.dist-info"
+            with zipfile.ZipFile(source, "w") as archive:
+                archive.writestr("demo_pkg/__init__.py", b"VALUE = 1\n")
+                archive.writestr(
+                    f"{root}/METADATA",
+                    (
+                        "Metadata-Version: 2.1\n"
+                        "Name: Demo_Pkg\n"
+                        f"Version: {version}\n"
+                    ),
+                )
+                archive.writestr(f"{root}/WHEEL", wheel_document)
+
+        with CaseStore.create(self.workspace, "Wheel Member Comparison") as case:
+            baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+            candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+            analyses = []
+            decompositions = []
+            for artifact in (baseline, candidate):
+                analyses.append(
+                    analyse_case_artifact(
+                        case,
+                        artifact["artifact"]["sha256"],
+                        clock=fixed_clock,
+                    )
+                )
+                decompositions.append(
+                    decompose_case_artifact(
+                        case,
+                        artifact["artifact"]["sha256"],
+                        clock=fixed_clock,
+                    )
+                )
+
+            compared = compare_case_artifacts(
+                case,
+                baseline["artifact"]["sha256"],
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+
+            dimensions = {
+                item["id"]: item
+                for item in compared["comparison"]["properties"]["dimensions"]
+            }
+            shipped = dimensions["shipped-files"]
+            self.assertEqual(
+                shipped["counts"],
+                {"added": 0, "removed": 0, "modified": 1},
+            )
+            self.assertEqual(
+                set(shipped["evidence_ids"]),
+                {
+                    analyses[0]["observation_id"],
+                    analyses[1]["observation_id"],
+                    decompositions[0]["observation_id"],
+                    decompositions[1]["observation_id"],
+                },
+            )
+
+    def test_artifact_comparison_rejects_unlinked_decomposition_lineage(
+        self,
+    ) -> None:
+        baseline_source = self.workspace / "lineage-baseline.zip"
+        candidate_source = self.workspace / "lineage-candidate.zip"
+        with zipfile.ZipFile(baseline_source, "w") as archive:
+            archive.writestr("member.txt", b"baseline\n")
+        with zipfile.ZipFile(candidate_source, "w") as archive:
+            archive.writestr("member.txt", b"candidate\n")
+
+        with CaseStore.create(self.workspace, "Unlinked Decomposition Lineage") as case:
+            baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+            candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+            for artifact in (baseline, candidate):
+                analyse_case_artifact(
+                    case,
+                    artifact["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+            baseline_decomposition = decompose_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            decompose_case_artifact(
+                case,
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            contains_id = baseline_decomposition["children"][0]["relationship"]["id"]
+            tampered_graph = json.loads(canonical_json(case.export_graph()))
+            tampered_graph["evidence_links"]["relationships"] = [
+                link
+                for link in tampered_graph["evidence_links"]["relationships"]
+                if not (
+                    link["relationship_id"] == contains_id
+                    and link["evidence_id"]
+                    == baseline_decomposition["observation_id"]
+                )
+            ]
+
+            with (
+                mock.patch.object(case, "export_graph", return_value=tampered_graph),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "graph relationship lacks receipt evidence",
+                ),
+            ):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_rejects_tampered_decomposition_receipt(
+        self,
+    ) -> None:
+        baseline_source = self.workspace / "receipt-baseline.zip"
+        candidate_source = self.workspace / "receipt-candidate.zip"
+        with zipfile.ZipFile(baseline_source, "w") as archive:
+            archive.writestr("member.txt", b"baseline\n")
+        with zipfile.ZipFile(candidate_source, "w") as archive:
+            archive.writestr("member.txt", b"candidate\n")
+
+        with CaseStore.create(self.workspace, "Tampered Decomposition Receipt") as case:
+            baseline = ingest_case_artifact(case, baseline_source, clock=fixed_clock)
+            candidate = ingest_case_artifact(case, candidate_source, clock=fixed_clock)
+            for artifact in (baseline, candidate):
+                analyse_case_artifact(
+                    case,
+                    artifact["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+            baseline_decomposition = decompose_case_artifact(
+                case,
+                baseline["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            decompose_case_artifact(
+                case,
+                candidate["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            receipt_path = case.root / baseline_decomposition["raw_path"]
+            payload = bytearray(receipt_path.read_bytes())
+            payload[-2] = ord(" ")
+            receipt_path.chmod(0o600)
+            receipt_path.write_bytes(payload)
+            receipt_path.chmod(0o400)
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "raw analysis receipt failed integrity checks",
+            ):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_requires_distinct_analyzed_artifacts(self) -> None:
+        first_source = self.workspace / "first.json"
+        second_source = self.workspace / "second.json"
+        first_source.write_text('{"name":"first","version":"1"}')
+        second_source.write_text('{"name":"second","version":"1"}')
+        with CaseStore.create(self.workspace, "Comparison Preconditions") as case:
+            first = ingest_case_artifact(case, first_source, clock=fixed_clock)
+            second = ingest_case_artifact(case, second_source, clock=fixed_clock)
+            with self.assertRaisesRegex(ValueError, "distinct artifact"):
+                compare_case_artifacts(
+                    case,
+                    first["artifact"]["sha256"],
+                    first["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+            analyse_case_artifact(
+                case,
+                first["artifact"]["sha256"],
+                clock=fixed_clock,
+            )
+            with self.assertRaisesRegex(ValueError, "no completed analysis"):
+                compare_case_artifacts(
+                    case,
+                    first["artifact"]["sha256"],
+                    second["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_rejects_missing_cas_artifact(self) -> None:
+        with CaseStore.create(self.workspace, "Missing Comparison Artifact") as case:
+            baseline, candidate, _baseline_analysis, _candidate_analysis = (
+                self._prepare_comparison_artifacts(case)
+            )
+            stored = case.root / baseline["artifact"]["stored_path"]
+            stored.unlink()
+
+            with self.assertRaisesRegex(ValueError, "cannot inspect artifact object"):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_rejects_corrupt_cas_artifact(self) -> None:
+        with CaseStore.create(self.workspace, "Corrupt Comparison Artifact") as case:
+            baseline, candidate, _baseline_analysis, _candidate_analysis = (
+                self._prepare_comparison_artifacts(case)
+            )
+            stored = case.root / baseline["artifact"]["stored_path"]
+            stored.chmod(0o600)
+            stored.write_bytes(b"corrupt comparison payload\n")
+            stored.chmod(0o400)
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "content-addressed artifact object failed integrity check",
+            ):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_rejects_corrupt_analysis_receipt(self) -> None:
+        with CaseStore.create(self.workspace, "Corrupt Comparison Receipt") as case:
+            baseline, candidate, baseline_analysis, _candidate_analysis = (
+                self._prepare_comparison_artifacts(case)
+            )
+            receipt = case.root / baseline_analysis["raw_path"]
+            receipt.chmod(0o600)
+            payload = bytearray(receipt.read_bytes())
+            payload[-2] = ord(" ")
+            receipt.write_bytes(payload)
+            receipt.chmod(0o400)
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "raw analysis receipt failed integrity checks",
+            ):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+
+    def test_artifact_comparison_rejects_static_document_manifest_read_race(
+        self,
+    ) -> None:
+        with CaseStore.create(self.workspace, "Static Document Read Race") as case:
+            baseline, candidate, baseline_analysis, _candidate_analysis = (
+                self._prepare_comparison_artifacts(case)
+            )
+            baseline_output = (
+                case.root / baseline_analysis["analysis"]["properties"]["output_path"]
+            )
+            target = baseline_output / "static" / "imports.json"
+            original_manifest = AnalysisStore.manifest
+            mutated = False
+
+            def manifest_then_mutate(
+                store: AnalysisStore,
+                root: Path,
+            ):
+                nonlocal mutated
+                manifest = original_manifest(store, root)
+                if Path(root) == baseline_output and not mutated:
+                    mutated = True
+                    tampered = bytearray(target.read_bytes())
+                    key_start = tampered.index(b'"') + 1
+                    tampered[key_start] = (
+                        ord("x") if tampered[key_start] != ord("x") else ord("y")
+                    )
+                    self.assertIsInstance(strict_json_loads(tampered), dict)
+                    target.chmod(0o600)
+                    target.write_bytes(tampered)
+                    target.chmod(0o400)
+                return manifest
+
+            with (
+                mock.patch.object(
+                    AnalysisStore,
+                    "manifest",
+                    autospec=True,
+                    side_effect=manifest_then_mutate,
+                ),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "analysis output static/imports.json failed integrity checks",
+                ),
+            ):
+                compare_case_artifacts(
+                    case,
+                    baseline["artifact"]["sha256"],
+                    candidate["artifact"]["sha256"],
+                    clock=fixed_clock,
+                )
+            self.assertTrue(mutated)
 
     def test_container_archive_analysis_materialises_runtime_metadata(self) -> None:
         config = json.dumps(

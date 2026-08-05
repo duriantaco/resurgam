@@ -16,7 +16,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from resurgam._json import canonical_json, stable_digest, to_jsonable, write_json
+from resurgam._json import (
+    canonical_json,
+    stable_digest,
+    strict_json_loads,
+    to_jsonable,
+    write_json,
+)
 from resurgam.intelligence.analysis_store import (
     AnalysisOutputLimits,
     AnalysisStore,
@@ -25,6 +31,7 @@ from resurgam.intelligence.artifacts import (
     Artifact,
     ArtifactStore,
     inspect_artifact,
+    inspect_artifact_header,
 )
 from resurgam.intelligence.analyzers import (
     ARTIFACT_CONTAINER_INVENTORY,
@@ -54,6 +61,7 @@ from resurgam.intelligence.container_images import (
     ContainerInventoryResult,
     analyse_container_archive,
 )
+from resurgam.intelligence.comparison import build_artifact_comparison
 from resurgam.intelligence.decomposition import (
     DecompositionLimits,
     decompose_artifact,
@@ -90,6 +98,7 @@ from resurgam.intelligence.native_graph import (
     NativeGraphResult,
     normalise_native_graph,
 )
+from resurgam.intelligence.package_identity import canonical_package_name
 from resurgam.intelligence.recursive_decomposition import (
     RecursiveDecompositionResult,
     decompose_artifact_tree as decompose_artifact_tree_bytes,
@@ -130,6 +139,12 @@ from resurgam.tooling.executor import GhidraToolRun
 
 _RAW_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_WINDOWS_ARCHIVE_MEMBER = re.compile(r"^[A-Za-z]:")
+_DECOMPOSITION_SCHEMA = "resurgam.decomposition.v1"
+_DECOMPOSITION_COLLECTOR = "analysis.archive-decomposition"
+_DECOMPOSITION_STATUSES = frozenset(
+    {"complete", "partial", "unavailable", "failed"}
+)
 _GHIDRA_EXPORTER_SOURCE = (
     Path(__file__).resolve().parents[2] / "ghidra_scripts" / "ExportProgram.java"
 )
@@ -254,9 +269,7 @@ def commit_collection_batches(
                 "findings": len(batch.findings),
                 "coverage": len(batch.coverage),
             },
-            "coverage_records": [
-                coverage.to_dict() for coverage in batch.coverage
-            ],
+            "coverage_records": [coverage.to_dict() for coverage in batch.coverage],
             "warnings": list(batch.warnings),
             "continuation": batch.continuation,
         }
@@ -385,6 +398,317 @@ def get_case_artifact(
     if len(matches) != 1:
         raise ValueError(f"artifact reference is ambiguous: {reference}")
     return matches[0]
+
+
+def compare_case_artifacts(
+    case: CaseStore,
+    baseline_reference: str,
+    candidate_reference: str,
+    *,
+    question: str = "What changed between the supplied artifacts?",
+    baseline_analysis: str | None = None,
+    candidate_analysis: str | None = None,
+    baseline_decomposition: str | None = None,
+    candidate_decomposition: str | None = None,
+    max_changes: int = 2_000,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
+    """Create an evidence-bound, conservative comparison of two analyses.
+
+    The comparison records observed differences and declared coverage.  It does
+    not convert static similarity into a safety, vulnerability, or behavioural
+    equivalence claim.
+    """
+
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("comparison question must be non-empty text")
+    if len(question.encode("utf-8")) > 2_048:
+        raise ValueError("comparison question exceeds 2048 UTF-8 bytes")
+    if isinstance(max_changes, bool) or not 1 <= max_changes <= 10_000:
+        raise ValueError("max_changes must be between 1 and 10000")
+
+    baseline_artifact = _verified_case_artifact(
+        case,
+        get_case_artifact(case, baseline_reference),
+        role="baseline",
+    )
+    candidate_artifact = _verified_case_artifact(
+        case,
+        get_case_artifact(case, candidate_reference),
+        role="candidate",
+    )
+    baseline_digest = str(baseline_artifact["properties"]["sha256"])
+    candidate_digest = str(candidate_artifact["properties"]["sha256"])
+    if baseline_digest == candidate_digest:
+        raise ValueError("comparison requires two distinct artifact digests")
+
+    graph = case.export_graph()
+    baseline_record, baseline_evidence, _baseline_observed_at = (
+        _resolve_artifact_analysis(
+            graph,
+            artifact_id=str(baseline_artifact["id"]),
+            requested=baseline_analysis,
+            role="baseline",
+        )
+    )
+    candidate_record, candidate_evidence, _candidate_observed_at = (
+        _resolve_artifact_analysis(
+            graph,
+            artifact_id=str(candidate_artifact["id"]),
+            requested=candidate_analysis,
+            role="candidate",
+        )
+    )
+    baseline_record, baseline_evidence, baseline_observed_at = (
+        _verified_artifact_analysis(
+            case,
+            graph,
+            baseline_record,
+            baseline_evidence,
+            artifact_sha256=baseline_digest,
+            role="baseline",
+        )
+    )
+    candidate_record, candidate_evidence, candidate_observed_at = (
+        _verified_artifact_analysis(
+            case,
+            graph,
+            candidate_record,
+            candidate_evidence,
+            artifact_sha256=candidate_digest,
+            role="candidate",
+        )
+    )
+    baseline_documents = _verified_static_comparison_documents(
+        case,
+        baseline_record,
+    )
+    candidate_documents = _verified_static_comparison_documents(
+        case,
+        candidate_record,
+    )
+    baseline_decomposition_record = _resolve_artifact_decomposition(
+        graph,
+        artifact_id=str(baseline_artifact["id"]),
+        requested=baseline_decomposition,
+        role="baseline",
+    )
+    candidate_decomposition_record = _resolve_artifact_decomposition(
+        graph,
+        artifact_id=str(candidate_artifact["id"]),
+        requested=candidate_decomposition,
+        role="candidate",
+    )
+    verified_baseline_decomposition = (
+        _verified_artifact_decomposition(
+            case,
+            graph,
+            baseline_decomposition_record[0],
+            baseline_decomposition_record[1],
+            artifact=baseline_artifact,
+            analysis=baseline_record,
+            analysis_evidence_ids=baseline_evidence,
+            role="baseline",
+        )
+        if baseline_decomposition_record is not None
+        else None
+    )
+    verified_candidate_decomposition = (
+        _verified_artifact_decomposition(
+            case,
+            graph,
+            candidate_decomposition_record[0],
+            candidate_decomposition_record[1],
+            artifact=candidate_artifact,
+            analysis=candidate_record,
+            analysis_evidence_ids=candidate_evidence,
+            role="candidate",
+        )
+        if candidate_decomposition_record is not None
+        else None
+    )
+
+    created_at = _render_timestamp((clock or _utc_now)())
+    report = build_artifact_comparison(
+        baseline_artifact=baseline_artifact,
+        candidate_artifact=candidate_artifact,
+        baseline_analysis=baseline_record,
+        candidate_analysis=candidate_record,
+        baseline_evidence_ids=baseline_evidence,
+        candidate_evidence_ids=candidate_evidence,
+        baseline_observed_at=baseline_observed_at,
+        candidate_observed_at=candidate_observed_at,
+        baseline_static_documents=baseline_documents,
+        candidate_static_documents=candidate_documents,
+        baseline_decomposition=verified_baseline_decomposition,
+        candidate_decomposition=verified_candidate_decomposition,
+        question=question.strip(),
+        created_at=created_at,
+        max_changes=max_changes,
+    )
+    report_digest = stable_digest(report)
+    comparison_entity = Entity(
+        kind="artifact-comparison",
+        key=f"urn:resurgam:artifact-comparison:{report_digest}",
+        label=f"release comparison {baseline_digest[:12]} to {candidate_digest[:12]}",
+        properties={
+            **report,
+            "report_sha256": report_digest,
+        },
+    )
+    payload = (
+        canonical_json(
+            {
+                "schema_version": "resurgam.artifact-comparison-run.v2",
+                "report_sha256": report_digest,
+                "report": report,
+            }
+        )
+        + "\n"
+    ).encode("utf-8")
+    payload_digest = hashlib.sha256(payload).hexdigest()
+    observation = Observation(
+        collector="comparison.artifact",
+        version="2",
+        mode="derived",
+        source_uri=f"urn:resurgam:artifact-comparison:{report_digest}",
+        retrieved_at=created_at,
+        raw_sha256=payload_digest,
+        properties={
+            "report_sha256": report_digest,
+            "baseline_artifact_sha256": baseline_digest,
+            "candidate_artifact_sha256": candidate_digest,
+            "baseline_analysis_id": str(baseline_record["id"]),
+            "candidate_analysis_id": str(candidate_record["id"]),
+            "baseline_decomposition_id": (
+                verified_baseline_decomposition["decomposition_id"]
+                if verified_baseline_decomposition is not None
+                else None
+            ),
+            "candidate_decomposition_id": (
+                verified_candidate_decomposition["decomposition_id"]
+                if verified_candidate_decomposition is not None
+                else None
+            ),
+            "status": report["status"],
+            "disposition": report["disposition"]["status"],
+        },
+    )
+    relationships = [
+        Relationship(
+            comparison_entity.id,
+            "compares-baseline",
+            str(baseline_artifact["id"]),
+            {"artifact_sha256": baseline_digest},
+        ),
+        Relationship(
+            comparison_entity.id,
+            "compares-candidate",
+            str(candidate_artifact["id"]),
+            {"artifact_sha256": candidate_digest},
+        ),
+        Relationship(
+            comparison_entity.id,
+            "derived-from-analysis",
+            str(baseline_record["id"]),
+            {"role": "baseline"},
+        ),
+        Relationship(
+            comparison_entity.id,
+            "derived-from-analysis",
+            str(candidate_record["id"]),
+            {"role": "candidate"},
+        ),
+    ]
+    for role, decomposition in (
+        ("baseline", verified_baseline_decomposition),
+        ("candidate", verified_candidate_decomposition),
+    ):
+        if decomposition is None:
+            continue
+        relationships.append(
+            Relationship(
+                comparison_entity.id,
+                "derived-from-decomposition",
+                str(decomposition["decomposition_id"]),
+                {
+                    "role": role,
+                    "receipt_sha256": str(decomposition["receipt_sha256"]),
+                },
+            )
+        )
+    comparison_subject = Subject(
+        comparison_entity.kind,
+        comparison_entity.key,
+    )
+    coverage_records = tuple(
+        Coverage(
+            subject_id=comparison_subject.id,
+            capability=f"comparison.{dimension['id']}",
+            status=str(dimension["coverage_status"]),  # type: ignore[arg-type]
+            started_at=created_at,
+            finished_at=created_at,
+            evidence_ids=(observation.id,),
+            scope={
+                "baseline_artifact_sha256": baseline_digest,
+                "candidate_artifact_sha256": candidate_digest,
+                "dimension": str(dimension["id"]),
+            },
+            gaps=tuple(str(item) for item in dimension["gaps"]),
+            details=_comparison_coverage_details(dimension),
+        )
+        for dimension in report["dimensions"]
+    )
+
+    raw_result: tuple[Path, bool] | None = None
+    try:
+        with case.transaction():
+            raw_result = _store_raw_payload(
+                case,
+                collector="comparison.artifact",
+                digest=payload_digest,
+                payload=payload,
+            )
+            case.add_entity(comparison_entity)
+            case.add_observation(observation)
+            case.link_entity_evidence(comparison_entity.id, observation.id)
+            for relationship in relationships:
+                case.add_relationship(relationship)
+                case.link_relationship_evidence(relationship.id, observation.id)
+            for coverage in coverage_records:
+                case.add_coverage(coverage)
+    except BaseException:
+        if raw_result is not None and raw_result[1]:
+            try:
+                raw_result[0].unlink()
+            except FileNotFoundError:
+                pass
+        raise
+
+    assert raw_result is not None
+    return {
+        "comparison": comparison_entity.to_dict(),
+        "observation_id": observation.id,
+        "raw_path": str(raw_result[0].relative_to(case.root)),
+        "report_sha256": report_digest,
+        "coverage": [record.to_dict() for record in coverage_records],
+    }
+
+
+def _comparison_coverage_details(dimension: dict[str, Any]) -> str:
+    label = str(dimension["label"])
+    status = str(dimension["coverage_status"])
+    if status == "complete":
+        lead = f"Compared the complete declared {label} scope."
+    elif status == "partial":
+        lead = f"Compared only the available part of the declared {label} scope."
+    elif status == "not-applicable":
+        lead = f"The {label} comparison was not applicable to these artifacts."
+    elif status == "failed":
+        lead = f"The {label} comparison attempt failed."
+    else:
+        lead = f"No {label} comparison was available."
+    return f"{lead} This coverage does not imply safety or behavioural equivalence."
 
 
 def plan_case_artifact_analysis(
@@ -861,9 +1185,7 @@ def _analysis_coverage_records(
         warnings = result.get("warnings")
         if isinstance(warnings, list):
             gaps.update(
-                warning
-                for warning in warnings
-                if isinstance(warning, str) and warning
+                warning for warning in warnings if isinstance(warning, str) and warning
             )
         if status in {"partial", "failed", "unavailable"} and not gaps:
             gaps.add("The analyser did not complete its declared capability scope.")
@@ -2777,6 +3099,1437 @@ def _commit_failed_tool_run(
     }
 
 
+def _verified_case_artifact(
+    case: CaseStore,
+    record: dict[str, Any],
+    *,
+    role: str,
+) -> dict[str, Any]:
+    """Re-open one case artifact from CAS and rebuild its graph projection."""
+
+    properties = record.get("properties")
+    if not isinstance(properties, dict):
+        raise ValueError(f"{role} artifact record lacks properties")
+    digest = properties.get("sha256")
+    size = properties.get("size")
+    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+        raise ValueError(f"{role} artifact record lacks a valid digest")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise ValueError(f"{role} artifact record lacks a valid size")
+
+    stored = ArtifactStore.open_existing(case.root / "artifacts").resolve(
+        digest,
+        expected_size=size,
+    )
+    verified = artifact_entity(
+        inspect_artifact(
+            stored,
+            sha256=digest,
+            size=size,
+            source_name=digest,
+            structural=False,
+        ),
+        case_root=case.root,
+    ).to_dict()
+    if verified != record:
+        raise ValueError(
+            f"{role} artifact graph record does not match its verified CAS object"
+        )
+    return verified
+
+
+def _resolve_artifact_analysis(
+    graph: dict[str, Any],
+    *,
+    artifact_id: str,
+    requested: str | None,
+    role: str,
+) -> tuple[dict[str, Any], tuple[str, ...], str | None]:
+    entities = {
+        str(record["id"]): record
+        for record in graph["entities"]
+        if record["kind"] == "analysis"
+    }
+    related_ids = {
+        str(record["target_id"])
+        for record in graph["relationships"]
+        if record["predicate"] == "analysed-by" and record["source_id"] == artifact_id
+    }
+    candidates = [
+        entities[identifier] for identifier in sorted(related_ids & entities.keys())
+    ]
+    if requested is not None:
+        candidates = [
+            record
+            for record in candidates
+            if requested
+            in {
+                str(record["id"]),
+                str(record["key"]),
+                str(record["properties"].get("result_sha256", "")),
+            }
+        ]
+        if not candidates:
+            raise ValueError(
+                f"{role} analysis is not attached to the selected artifact: {requested}"
+            )
+    if not candidates:
+        raise ValueError(
+            f"{role} artifact has no completed analysis; run artifact analyse first"
+        )
+    if len(candidates) != 1:
+        raise ValueError(
+            f"{role} artifact has multiple analyses; select one with --{role}-analysis"
+        )
+    selected = candidates[0]
+    evidence_ids = tuple(
+        sorted(
+            str(link["evidence_id"])
+            for link in graph["evidence_links"]["entities"]
+            if link["entity_id"] == selected["id"]
+        )
+    )
+    observation_by_id = {str(record["id"]): record for record in graph["observations"]}
+    observed_at_values = sorted(
+        str(observation_by_id[identifier]["retrieved_at"])
+        for identifier in evidence_ids
+        if identifier in observation_by_id
+    )
+    return (
+        selected,
+        evidence_ids,
+        observed_at_values[-1] if observed_at_values else None,
+    )
+
+
+def _resolve_artifact_decomposition(
+    graph: dict[str, Any],
+    *,
+    artifact_id: str,
+    requested: str | None,
+    role: str,
+) -> tuple[dict[str, Any], tuple[str, ...]] | None:
+    """Select one explicitly published depth-one decomposition, if available."""
+
+    if requested is not None and (
+        not isinstance(requested, str) or not requested.strip()
+    ):
+        raise ValueError(f"{role} decomposition selector must be non-empty text")
+    entities = {
+        str(record["id"]): record
+        for record in graph["entities"]
+        if record["kind"] == "decomposition"
+    }
+    related_ids: set[str] = set()
+    for relationship in graph["relationships"]:
+        properties = relationship.get("properties")
+        if (
+            relationship.get("predicate") != "analysed-by"
+            or relationship.get("source_id") != artifact_id
+            or not isinstance(properties, dict)
+            or properties.get("capability") != "archive.decompose"
+            or properties.get("depth") != 1
+        ):
+            continue
+        related_ids.add(str(relationship["target_id"]))
+    candidates = [
+        entities[identifier] for identifier in sorted(related_ids & entities.keys())
+    ]
+    if requested is not None:
+        candidates = [
+            record
+            for record in candidates
+            if requested
+            in {
+                str(record["id"]),
+                str(record["key"]),
+                str(record.get("properties", {}).get("receipt_sha256", "")),
+            }
+        ]
+        if not candidates:
+            raise ValueError(
+                f"{role} depth-one decomposition is not attached to the selected "
+                f"artifact: {requested}"
+            )
+    if not candidates:
+        return None
+    if len(candidates) != 1:
+        raise ValueError(
+            f"{role} artifact has multiple depth-one decompositions; select one "
+            f"with --{role}-decomposition"
+        )
+    selected = candidates[0]
+    evidence_ids = tuple(
+        sorted(
+            str(link["evidence_id"])
+            for link in graph["evidence_links"]["entities"]
+            if link["entity_id"] == selected["id"]
+        )
+    )
+    return selected, evidence_ids
+
+
+def _verified_artifact_decomposition(
+    case: CaseStore,
+    graph: dict[str, Any],
+    decomposition: dict[str, Any],
+    evidence_ids: tuple[str, ...],
+    *,
+    artifact: dict[str, Any],
+    analysis: dict[str, Any],
+    analysis_evidence_ids: tuple[str, ...],
+    role: str,
+) -> dict[str, Any]:
+    """Verify one v1 receipt, its CAS children, and its complete graph projection."""
+
+    artifact_properties = artifact.get("properties")
+    if not isinstance(artifact_properties, dict):
+        raise ValueError(f"{role} artifact record lacks properties")
+    artifact_sha256 = artifact_properties.get("sha256")
+    if not isinstance(artifact_sha256, str) or not _SHA256.fullmatch(artifact_sha256):
+        raise ValueError(f"{role} artifact record lacks a valid digest")
+
+    properties = decomposition.get("properties")
+    if not isinstance(properties, dict):
+        raise ValueError(f"{role} decomposition record lacks properties")
+    receipt_sha256 = properties.get("receipt_sha256")
+    if not isinstance(receipt_sha256, str) or not _SHA256.fullmatch(receipt_sha256):
+        raise ValueError(f"{role} decomposition record lacks a valid receipt digest")
+    if decomposition.get("key") != f"urn:resurgam:decomposition:{receipt_sha256}":
+        raise ValueError(f"{role} decomposition key does not match its receipt")
+
+    observation_by_id = {str(record["id"]): record for record in graph["observations"]}
+    observations = [
+        observation_by_id[identifier]
+        for identifier in evidence_ids
+        if identifier in observation_by_id
+        and observation_by_id[identifier].get("collector")
+        == _DECOMPOSITION_COLLECTOR
+    ]
+    if not observations:
+        raise ValueError(
+            f"{role} decomposition has no linked {_DECOMPOSITION_COLLECTOR} receipt"
+        )
+    if len(observations) > 32:
+        raise ValueError(f"{role} decomposition exceeds 32 linked receipts")
+
+    stable_receipt: dict[str, Any] | None = None
+    verified_evidence_ids: list[str] = []
+    for observation in observations:
+        receipt = _verified_decomposition_observation(
+            case,
+            observation,
+            artifact_sha256=artifact_sha256,
+            receipt_sha256=receipt_sha256,
+            role=role,
+        )
+        if stable_receipt is None:
+            stable_receipt = receipt
+        elif receipt != stable_receipt:
+            raise ValueError(f"{role} decomposition receipts disagree")
+        verified_evidence_ids.append(str(observation["id"]))
+    assert stable_receipt is not None
+
+    receipt = _validated_decomposition_receipt(
+        stable_receipt,
+        artifact_sha256=artifact_sha256,
+        role=role,
+    )
+    expected_decomposition = Entity(
+        kind="decomposition",
+        key=f"urn:resurgam:decomposition:{receipt_sha256}",
+        label=f"archive decomposition {artifact_sha256[:12]}",
+        properties={
+            "artifact_sha256": artifact_sha256,
+            "status": receipt["status"],
+            "archive_kind": receipt["archive_kind"],
+            "limits": receipt["limits"],
+            "counts": receipt["counts"],
+            "stop_reason": receipt["stop_reason"],
+            "receipt_sha256": receipt_sha256,
+        },
+    )
+    if expected_decomposition.to_dict() != decomposition:
+        raise ValueError(
+            f"{role} decomposition graph record does not match its verified receipt"
+        )
+
+    entity_by_id = {str(record["id"]): record for record in graph["entities"]}
+    relationship_by_id = {
+        str(record["id"]): record for record in graph["relationships"]
+    }
+    entity_evidence = {
+        (str(link["entity_id"]), str(link["evidence_id"]))
+        for link in graph["evidence_links"]["entities"]
+    }
+    relationship_evidence = {
+        (str(link["relationship_id"]), str(link["evidence_id"]))
+        for link in graph["evidence_links"]["relationships"]
+    }
+    root_relationship = Relationship(
+        source_id=str(artifact["id"]),
+        predicate="analysed-by",
+        target_id=expected_decomposition.id,
+        properties={"capability": "archive.decompose", "depth": 1},
+    )
+    _require_verified_graph_record(
+        relationship_by_id,
+        root_relationship.to_dict(),
+        description=f"{role} decomposition root relationship",
+    )
+
+    store = ArtifactStore.open_existing(case.root / "artifacts")
+    child_records: list[tuple[Entity, Relationship]] = []
+    for index, child in enumerate(receipt["children"]):
+        child_artifact = child["artifact"]
+        child_digest = str(child_artifact["sha256"])
+        child_size = int(child_artifact["size"])
+        stored = store.resolve(child_digest, expected_size=child_size)
+        header = _read_verified_immutable_file(
+            stored,
+            expected_sha256=child_digest,
+            expected_size=child_size,
+            max_bytes=child_size,
+            description=f"{role} decomposition child {index} CAS object",
+            retained_prefix_bytes=1024 * 1024,
+        )
+        inspected = inspect_artifact_header(
+            stored,
+            header,
+            sha256=child_digest,
+            size=child_size,
+            source_name=child_digest,
+            structural=False,
+        )
+        expected_child_projection = {
+            "sha256": inspected.sha256,
+            "size": inspected.size,
+            "format": inspected.format,
+            "media_type": inspected.media_type,
+            "architecture": inspected.architecture,
+            "identification": to_jsonable(dict(inspected.properties)),
+        }
+        if expected_child_projection != child_artifact:
+            raise ValueError(
+                f"{role} decomposition child {index} does not match its CAS object"
+            )
+        child_entity = artifact_entity(inspected, case_root=case.root)
+        _require_verified_graph_record(
+            entity_by_id,
+            child_entity.to_dict(),
+            description=f"{role} decomposition child {index} entity",
+        )
+        contains = Relationship(
+            source_id=str(artifact["id"]),
+            predicate="contains",
+            target_id=child_entity.id,
+            properties={
+                "member_path": child["member_path"],
+                "ordinal": child["ordinal"],
+                "depth": child["depth"],
+                "declared_size": child["declared_size"],
+                "compressed_size": child["compressed_size"],
+                "parent_sha256": artifact_sha256,
+            },
+        )
+        _require_verified_graph_record(
+            relationship_by_id,
+            contains.to_dict(),
+            description=f"{role} decomposition child {index} relationship",
+        )
+        child_records.append((child_entity, contains))
+
+    for evidence_id in verified_evidence_ids:
+        required_entity_ids = {
+            expected_decomposition.id,
+            *(entity.id for entity, _relationship in child_records),
+        }
+        for entity_id in required_entity_ids:
+            if (entity_id, evidence_id) not in entity_evidence:
+                raise ValueError(
+                    f"{role} decomposition graph entity lacks receipt evidence"
+                )
+        required_relationship_ids = {
+            root_relationship.id,
+            *(relationship.id for _entity, relationship in child_records),
+        }
+        for relationship_id in required_relationship_ids:
+            if (relationship_id, evidence_id) not in relationship_evidence:
+                raise ValueError(
+                    f"{role} decomposition graph relationship lacks receipt evidence"
+                )
+
+    path_normalization = _verified_wheel_path_normalization(
+        analysis,
+        receipt,
+        role=role,
+    )
+    bound_evidence = set(verified_evidence_ids)
+    if path_normalization["kind"] == "python-wheel":
+        bound_evidence.update(analysis_evidence_ids)
+    if len(bound_evidence) > 32:
+        raise ValueError(f"{role} decomposition evidence binding exceeds 32 records")
+    limits_sha256 = stable_digest(receipt["limits"])
+    method = {
+        "schema_version": "resurgam.decomposition-comparison-methodology.v1",
+        "receipt_schema_version": receipt["schema_version"],
+        "dimension": "shipped-files",
+        "analyzer": receipt["analyzer"],
+        "archive_kind": receipt["archive_kind"],
+        "limits": receipt["limits"],
+    }
+    return {
+        "decomposition_id": expected_decomposition.id,
+        "receipt_sha256": receipt_sha256,
+        "receipt": receipt,
+        "path_normalization": path_normalization,
+        "evidence_ids": sorted(bound_evidence),
+        "methodology": {
+            "sha256": stable_digest(method),
+            "analyzers": [
+                {
+                    "name": receipt["analyzer"]["name"],
+                    "version": receipt["analyzer"]["version"],
+                    # The v1 receipt did not bind an implementation digest. A
+                    # hash of today's source would not prove what produced it.
+                    "tool_sha256": None,
+                    "limits_sha256": limits_sha256,
+                }
+            ],
+        },
+    }
+
+
+def _verified_decomposition_observation(
+    case: CaseStore,
+    observation: dict[str, Any],
+    *,
+    artifact_sha256: str,
+    receipt_sha256: str,
+    role: str,
+) -> dict[str, Any]:
+    raw_sha256 = observation.get("raw_sha256")
+    if raw_sha256 != receipt_sha256:
+        raise ValueError(f"{role} decomposition observation receipt digest differs")
+    raw = _read_verified_raw_payload(
+        case,
+        collector=_DECOMPOSITION_COLLECTOR,
+        digest=receipt_sha256,
+    )
+    receipt = strict_json_loads(raw)
+    if not isinstance(receipt, dict):
+        raise ValueError(f"{role} decomposition receipt must contain an object")
+    canonical = (canonical_json(receipt) + "\n").encode("utf-8")
+    if raw != canonical:
+        raise ValueError(f"{role} decomposition receipt is not canonical JSON")
+    receipt = _validated_decomposition_receipt(
+        receipt,
+        artifact_sha256=artifact_sha256,
+        role=role,
+    )
+    expected = Observation(
+        collector=_DECOMPOSITION_COLLECTOR,
+        version="1",
+        mode="derived",
+        source_uri=f"sha256:{artifact_sha256}",
+        retrieved_at=str(observation.get("retrieved_at", "")),
+        raw_sha256=receipt_sha256,
+        properties={
+            "artifact_sha256": artifact_sha256,
+            "status": receipt["status"],
+            "children_emitted": len(receipt["children"]),
+            "members_skipped": len(receipt["skipped"]),
+            "stop_reason": receipt["stop_reason"],
+        },
+    ).to_dict()
+    if expected != observation:
+        raise ValueError(
+            f"{role} decomposition observation does not match its verified receipt"
+        )
+    return receipt
+
+
+def _validated_decomposition_receipt(
+    value: dict[str, Any],
+    *,
+    artifact_sha256: str,
+    role: str,
+) -> dict[str, Any]:
+    _require_exact_mapping_keys(
+        value,
+        {
+            "schema_version",
+            "root_sha256",
+            "analyzer",
+            "archive_kind",
+            "status",
+            "limits",
+            "counts",
+            "children",
+            "skipped",
+            "warnings",
+            "stop_reason",
+        },
+        f"{role} decomposition receipt",
+    )
+    if value["schema_version"] != _DECOMPOSITION_SCHEMA:
+        raise ValueError(f"{role} decomposition receipt has an unsupported schema")
+    if value["root_sha256"] != artifact_sha256:
+        raise ValueError(f"{role} decomposition receipt is bound to another artifact")
+    analyzer = value["analyzer"]
+    if not isinstance(analyzer, dict):
+        raise TypeError(f"{role} decomposition analyzer must be an object")
+    _require_exact_mapping_keys(
+        analyzer,
+        {"name", "version"},
+        f"{role} decomposition analyzer",
+    )
+    if analyzer != {"name": "archive.structure", "version": "1"}:
+        raise ValueError(f"{role} decomposition analyzer is unsupported")
+
+    status = value["status"]
+    if status not in _DECOMPOSITION_STATUSES:
+        raise ValueError(f"{role} decomposition status is invalid")
+    archive_kind = value["archive_kind"]
+    if archive_kind not in {"zip", "tar", None}:
+        raise ValueError(f"{role} decomposition archive kind is invalid")
+
+    limits = value["limits"]
+    if not isinstance(limits, dict):
+        raise TypeError(f"{role} decomposition limits must be an object")
+    _require_exact_mapping_keys(
+        limits,
+        {
+            "max_depth",
+            "max_entries",
+            "max_member_bytes",
+            "max_total_bytes",
+            "max_path_bytes",
+            "max_expansion_ratio",
+            "timeout_seconds",
+        },
+        f"{role} decomposition limits",
+    )
+    try:
+        validated_limits = DecompositionLimits(
+            max_depth=limits["max_depth"],
+            max_entries=limits["max_entries"],
+            max_member_bytes=limits["max_member_bytes"],
+            max_total_bytes=limits["max_total_bytes"],
+            max_path_bytes=limits["max_path_bytes"],
+            max_expansion_ratio=limits["max_expansion_ratio"],
+            timeout_seconds=limits["timeout_seconds"],
+        )
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{role} decomposition limits are invalid") from error
+    if validated_limits.max_depth != 1 or validated_limits.to_dict() != limits:
+        raise ValueError(f"{role} decomposition receipt must be exactly depth one")
+
+    counts = value["counts"]
+    if not isinstance(counts, dict):
+        raise TypeError(f"{role} decomposition counts must be an object")
+    _require_exact_mapping_keys(
+        counts,
+        {
+            "entries_seen",
+            "regular_entries_seen",
+            "children_emitted",
+            "members_skipped",
+            "total_emitted_bytes",
+        },
+        f"{role} decomposition counts",
+    )
+    for name, count in counts.items():
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError(f"{role} decomposition count {name} is invalid")
+    if counts["entries_seen"] > validated_limits.max_entries:
+        raise ValueError(f"{role} decomposition entry count exceeds its limit")
+    if counts["regular_entries_seen"] > counts["entries_seen"]:
+        raise ValueError(f"{role} decomposition regular entry count is inconsistent")
+
+    children = value["children"]
+    skipped = value["skipped"]
+    warnings = value["warnings"]
+    if not isinstance(children, list) or len(children) > validated_limits.max_entries:
+        raise ValueError(f"{role} decomposition children must be a bounded array")
+    if not isinstance(skipped, list) or len(skipped) > validated_limits.max_entries:
+        raise ValueError(f"{role} decomposition skipped members must be bounded")
+    if not isinstance(warnings, list) or len(warnings) > validated_limits.max_entries:
+        raise ValueError(f"{role} decomposition warnings must be bounded")
+    for warning in warnings:
+        if not isinstance(warning, str) or not warning or "\x00" in warning:
+            raise ValueError(f"{role} decomposition warning is invalid")
+
+    ordinals: set[int] = set()
+    emitted_bytes = 0
+    for index, child in enumerate(children):
+        if not isinstance(child, dict):
+            raise TypeError(f"{role} decomposition child {index} must be an object")
+        _require_exact_mapping_keys(
+            child,
+            {
+                "ordinal",
+                "member_path",
+                "depth",
+                "declared_size",
+                "compressed_size",
+                "artifact",
+            },
+            f"{role} decomposition child {index}",
+        )
+        ordinal = _decomposition_ordinal(child["ordinal"], role=role, index=index)
+        if ordinal in ordinals:
+            raise ValueError(f"{role} decomposition member ordinal is duplicated")
+        ordinals.add(ordinal)
+        member_path = child["member_path"]
+        if not isinstance(member_path, str) or _unsafe_decomposition_member_path(
+            member_path,
+            validated_limits.max_path_bytes,
+        ):
+            raise ValueError(f"{role} decomposition child {index} path is unsafe")
+        if child["depth"] != 1:
+            raise ValueError(f"{role} decomposition child {index} is not depth one")
+        artifact_record = child["artifact"]
+        if not isinstance(artifact_record, dict):
+            raise TypeError(
+                f"{role} decomposition child {index} artifact must be an object"
+            )
+        _require_exact_mapping_keys(
+            artifact_record,
+            {
+                "sha256",
+                "size",
+                "format",
+                "media_type",
+                "architecture",
+                "identification",
+            },
+            f"{role} decomposition child {index} artifact",
+        )
+        digest = artifact_record["sha256"]
+        size = artifact_record["size"]
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ValueError(f"{role} decomposition child {index} digest is invalid")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise ValueError(f"{role} decomposition child {index} size is invalid")
+        if child["declared_size"] != size:
+            raise ValueError(
+                f"{role} decomposition child {index} declared size differs"
+            )
+        if size > validated_limits.max_member_bytes:
+            raise ValueError(f"{role} decomposition child {index} exceeds its limit")
+        for field in ("format", "media_type"):
+            if not isinstance(artifact_record[field], str) or not artifact_record[field]:
+                raise ValueError(
+                    f"{role} decomposition child {index} {field} is invalid"
+                )
+        architecture = artifact_record["architecture"]
+        if architecture is not None and (
+            not isinstance(architecture, str) or not architecture
+        ):
+            raise ValueError(
+                f"{role} decomposition child {index} architecture is invalid"
+            )
+        if not isinstance(artifact_record["identification"], dict):
+            raise TypeError(
+                f"{role} decomposition child {index} identification must be an object"
+            )
+        compressed_size = child["compressed_size"]
+        if archive_kind == "zip":
+            if (
+                not isinstance(compressed_size, int)
+                or isinstance(compressed_size, bool)
+                or compressed_size < 0
+            ):
+                raise ValueError(
+                    f"{role} decomposition child {index} compressed size is invalid"
+                )
+        elif compressed_size is not None:
+            raise ValueError(
+                f"{role} TAR decomposition child {index} has a compressed size"
+            )
+        emitted_bytes += size
+
+    for index, member in enumerate(skipped):
+        if not isinstance(member, dict):
+            raise TypeError(
+                f"{role} decomposition skipped member {index} must be an object"
+            )
+        _require_exact_mapping_keys(
+            member,
+            {"ordinal", "member_path", "reason", "declared_size"},
+            f"{role} decomposition skipped member {index}",
+        )
+        ordinal = _decomposition_ordinal(member["ordinal"], role=role, index=index)
+        if ordinal in ordinals:
+            raise ValueError(f"{role} decomposition member ordinal is duplicated")
+        ordinals.add(ordinal)
+        if not isinstance(member["member_path"], str):
+            raise TypeError(f"{role} decomposition skipped path must be text")
+        if (
+            not isinstance(member["reason"], str)
+            or not member["reason"]
+            or "\x00" in member["reason"]
+        ):
+            raise ValueError(f"{role} decomposition skipped reason is invalid")
+        declared_size = member["declared_size"]
+        if declared_size is not None and (
+            not isinstance(declared_size, int)
+            or isinstance(declared_size, bool)
+            or declared_size < 0
+        ):
+            raise ValueError(f"{role} decomposition skipped size is invalid")
+
+    if ordinals and max(ordinals) >= counts["entries_seen"]:
+        raise ValueError(f"{role} decomposition member ordinal exceeds entries seen")
+    if len(children) > counts["regular_entries_seen"]:
+        raise ValueError(f"{role} decomposition emitted count is inconsistent")
+    if len(children) + len(skipped) > counts["entries_seen"]:
+        raise ValueError(f"{role} decomposition member counts are inconsistent")
+    expected_counts = {
+        "children_emitted": len(children),
+        "members_skipped": len(skipped),
+        "total_emitted_bytes": emitted_bytes,
+    }
+    for name, expected in expected_counts.items():
+        if counts[name] != expected:
+            raise ValueError(f"{role} decomposition count {name} is inconsistent")
+
+    stop_reason = value["stop_reason"]
+    if stop_reason is not None and (
+        not isinstance(stop_reason, str) or not stop_reason or "\x00" in stop_reason
+    ):
+        raise ValueError(f"{role} decomposition stop reason is invalid")
+    if status == "complete" and (
+        archive_kind not in {"zip", "tar"} or skipped or stop_reason is not None
+    ):
+        raise ValueError(f"{role} complete decomposition has incomplete signals")
+    if status == "partial" and (
+        archive_kind not in {"zip", "tar"} or not (skipped or stop_reason)
+    ):
+        raise ValueError(f"{role} partial decomposition lacks a bounded gap")
+    if status == "failed" and (
+        archive_kind not in {"zip", "tar"} or stop_reason is None
+    ):
+        raise ValueError(f"{role} failed decomposition lacks a failure reason")
+    if status == "unavailable" and (
+        archive_kind is not None
+        or children
+        or skipped
+        or stop_reason != "not-a-supported-archive"
+        or any(counts.values())
+    ):
+        raise ValueError(f"{role} unavailable decomposition is inconsistent")
+    return value
+
+
+def _decomposition_ordinal(value: Any, *, role: str, index: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"{role} decomposition member {index} ordinal is invalid")
+    return value
+
+
+def _unsafe_decomposition_member_path(value: str, maximum_bytes: int) -> bool:
+    if not value or "\x00" in value or "\\" in value:
+        return True
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    if len(encoded) > maximum_bytes:
+        return True
+    logical = value[:-1] if value.endswith("/") else value
+    if not logical or logical.startswith("/") or _WINDOWS_ARCHIVE_MEMBER.match(logical):
+        return True
+    return any(part in {"", ".", ".."} for part in logical.split("/"))
+
+
+def _require_exact_mapping_keys(
+    value: dict[str, Any],
+    expected: set[str],
+    description: str,
+) -> None:
+    if set(value) != expected:
+        raise ValueError(f"{description} has unexpected or missing fields")
+
+
+def _require_verified_graph_record(
+    records: dict[str, dict[str, Any]],
+    expected: dict[str, Any],
+    *,
+    description: str,
+) -> None:
+    if records.get(str(expected["id"])) != expected:
+        raise ValueError(f"{description} does not match verified receipt evidence")
+
+
+def _verified_wheel_path_normalization(
+    analysis: dict[str, Any],
+    receipt: dict[str, Any],
+    *,
+    role: str,
+) -> dict[str, str]:
+    """Bind one wheel metadata root to its verified canonical distribution."""
+
+    analysis_properties = analysis.get("properties")
+    if not isinstance(analysis_properties, dict):
+        raise ValueError(f"{role} analysis record lacks properties")
+    ecosystem = analysis_properties.get("ecosystem")
+    if not isinstance(ecosystem, dict) or ecosystem.get("selected") is not True:
+        return {"kind": "none"}
+    manifests = ecosystem.get("manifests")
+    packages = ecosystem.get("packages")
+    if not isinstance(manifests, list):
+        raise ValueError(f"{role} ecosystem summary lacks a manifest array")
+    if not isinstance(packages, list):
+        raise ValueError(f"{role} ecosystem summary lacks a package array")
+    child_paths = {
+        str(child["member_path"])
+        for child in receipt["children"]
+        if isinstance(child, dict) and isinstance(child.get("member_path"), str)
+    }
+    roots_by_manifest: dict[str, str] = {}
+    for manifest in manifests:
+        if not isinstance(manifest, dict):
+            raise TypeError(f"{role} ecosystem manifest must be an object")
+        kind = manifest.get("kind")
+        path = manifest.get("path")
+        if (
+            not isinstance(kind, str)
+            or not kind.startswith("python-wheel-")
+            or not isinstance(path, str)
+            or "/" not in path
+        ):
+            continue
+        root = path.split("/", 1)[0]
+        if not root.endswith(".dist-info") or "/" in root:
+            raise ValueError(f"{role} wheel manifest has an invalid metadata root")
+        if any(
+            child_path == root or child_path.startswith(root + "/")
+            for child_path in child_paths
+        ):
+            manifest_id = manifest.get("id")
+            if not isinstance(manifest_id, str) or not manifest_id:
+                raise ValueError(f"{role} wheel manifest lacks an identifier")
+            roots_by_manifest[manifest_id] = root
+
+    bindings: set[tuple[str, str]] = set()
+    for package in packages:
+        if not isinstance(package, dict):
+            raise TypeError(f"{role} ecosystem package must be an object")
+        manifest_id = package.get("manifest_id")
+        if manifest_id not in roots_by_manifest:
+            continue
+        ecosystem_name = package.get("ecosystem")
+        distribution = package.get("canonical_name")
+        if ecosystem_name != "PyPI" or not isinstance(distribution, str):
+            raise ValueError(f"{role} wheel package identity is invalid")
+        try:
+            canonical_ecosystem, canonical_distribution = canonical_package_name(
+                ecosystem_name,
+                distribution,
+            )
+        except ValueError as error:
+            raise ValueError(f"{role} wheel package identity is invalid") from error
+        if (
+            canonical_ecosystem != "PyPI"
+            or canonical_distribution != distribution
+        ):
+            raise ValueError(f"{role} wheel package name is not canonical")
+        bindings.add((distribution, roots_by_manifest[str(manifest_id)]))
+    if not bindings:
+        return {"kind": "none"}
+    if len(bindings) != 1:
+        raise ValueError(f"{role} wheel evidence has ambiguous distribution roots")
+    distribution, root = next(iter(bindings))
+    return {
+        "kind": "python-wheel",
+        "distribution": distribution,
+        "dist_info_root": root,
+    }
+
+
+def _verified_artifact_analysis(
+    case: CaseStore,
+    graph: dict[str, Any],
+    analysis: dict[str, Any],
+    evidence_ids: tuple[str, ...],
+    *,
+    artifact_sha256: str,
+    role: str,
+) -> tuple[dict[str, Any], tuple[str, ...], str]:
+    """Verify every analysis receipt cited by the selected analysis entity."""
+
+    properties = analysis.get("properties")
+    if not isinstance(properties, dict):
+        raise ValueError(f"{role} analysis record lacks properties")
+    expected_result_sha256 = properties.get("result_sha256")
+    if not isinstance(expected_result_sha256, str) or not _SHA256.fullmatch(
+        expected_result_sha256
+    ):
+        raise ValueError(f"{role} analysis record lacks a valid result digest")
+    if analysis.get("key") != f"urn:resurgam:analysis:{expected_result_sha256}":
+        raise ValueError(f"{role} analysis key does not match its result digest")
+
+    observation_by_id = {str(record["id"]): record for record in graph["observations"]}
+    observations = [
+        observation_by_id[identifier]
+        for identifier in evidence_ids
+        if identifier in observation_by_id
+        and observation_by_id[identifier].get("collector") == "analysis.artifact"
+    ]
+    if not observations:
+        raise ValueError(f"{role} analysis has no linked analysis.artifact receipt")
+
+    stable_result: dict[str, Any] | None = None
+    verified_evidence_ids: list[str] = []
+    observed_at_values: list[str] = []
+    for observation in observations:
+        result = _verified_analysis_observation(
+            case,
+            observation,
+            artifact_sha256=artifact_sha256,
+            result_sha256=expected_result_sha256,
+            role=role,
+        )
+        if stable_result is None:
+            stable_result = result
+        elif result != stable_result:
+            raise ValueError(
+                f"{role} analysis receipts disagree about the stable result"
+            )
+        verified_evidence_ids.append(str(observation["id"]))
+        observed_at_values.append(str(observation["retrieved_at"]))
+
+    assert stable_result is not None
+    output = stable_result.get("output")
+    assert isinstance(output, dict)
+    configuration = stable_result.get("configuration")
+    assert isinstance(configuration, dict)
+    verified_properties = {
+        "artifact_sha256": artifact_sha256,
+        "result_sha256": expected_result_sha256,
+        "configuration_sha256": stable_result["configuration_sha256"],
+        "output_sha256": output["sha256"],
+        "output_manifest": output["manifest"],
+        "inventory": stable_result["inventory"],
+        "ecosystem": stable_result.get("ecosystem"),
+        "container": stable_result.get("container"),
+        "mobile": stable_result.get("mobile"),
+        "ghidra": stable_result.get("ghidra"),
+        "analyzer_results": stable_result.get("analyzer_results", []),
+        "tool_runs": stable_result.get("tool_runs", []),
+        "native_graph_configuration_sha256": stable_digest(
+            configuration.get("native_graph")
+        ),
+        "comparison_methodologies": _verified_comparison_methodologies(
+            stable_result,
+            role=role,
+        ),
+        "output_path": str(
+            Path("analysis")
+            / "sha256"
+            / expected_result_sha256[:2]
+            / expected_result_sha256
+        ),
+    }
+    # The immutable manifest is receipt evidence rather than a graph property.
+    graph_properties = {
+        name: value
+        for name, value in verified_properties.items()
+        if name not in {"output_manifest", "comparison_methodologies"}
+    }
+    verified_record = Entity(
+        kind="analysis",
+        key=f"urn:resurgam:analysis:{expected_result_sha256}",
+        label=f"artifact analysis {artifact_sha256[:12]}",
+        properties=graph_properties,
+    ).to_dict()
+    if verified_record != analysis:
+        raise ValueError(
+            f"{role} analysis graph record does not match its verified receipt"
+        )
+    # Static-document verification also needs the immutable manifest that was
+    # intentionally not duplicated into the graph entity.
+    verified_record["properties"] = verified_properties
+    return (
+        verified_record,
+        tuple(sorted(verified_evidence_ids)),
+        sorted(observed_at_values)[-1],
+    )
+
+
+def _verified_analysis_observation(
+    case: CaseStore,
+    observation: dict[str, Any],
+    *,
+    artifact_sha256: str,
+    result_sha256: str,
+    role: str,
+) -> dict[str, Any]:
+    raw_sha256 = observation.get("raw_sha256")
+    if not isinstance(raw_sha256, str) or not _SHA256.fullmatch(raw_sha256):
+        raise ValueError(f"{role} analysis observation lacks a valid raw digest")
+    raw = _read_verified_raw_payload(
+        case,
+        collector="analysis.artifact",
+        digest=raw_sha256,
+    )
+    receipt = strict_json_loads(raw)
+    if not isinstance(receipt, dict):
+        raise ValueError(f"{role} analysis receipt must contain an object")
+    if receipt.get("schema_version") != "resurgam.artifact-analysis-run.v4":
+        raise ValueError(f"{role} analysis receipt has an unsupported schema")
+    if receipt.get("result_sha256") != result_sha256:
+        raise ValueError(f"{role} analysis receipt result digest does not match")
+    result = receipt.get("result")
+    if not isinstance(result, dict):
+        raise ValueError(f"{role} analysis receipt lacks a stable result")
+    if result.get("schema_version") != "resurgam.artifact-analysis.v5":
+        raise ValueError(f"{role} analysis result has an unsupported schema")
+    if stable_digest(result) != result_sha256:
+        raise ValueError(f"{role} analysis receipt failed its stable result digest")
+
+    artifact = result.get("artifact")
+    if not isinstance(artifact, dict) or artifact.get("sha256") != artifact_sha256:
+        raise ValueError(f"{role} analysis receipt is not bound to its artifact")
+    configuration = result.get("configuration")
+    configuration_sha256 = result.get("configuration_sha256")
+    if (
+        not isinstance(configuration, dict)
+        or not isinstance(configuration_sha256, str)
+        or not _SHA256.fullmatch(configuration_sha256)
+        or stable_digest(configuration) != configuration_sha256
+    ):
+        raise ValueError(f"{role} analysis configuration failed integrity checks")
+    if not isinstance(result.get("inventory"), dict):
+        raise ValueError(f"{role} analysis receipt lacks a static inventory")
+
+    output = result.get("output")
+    if not isinstance(output, dict):
+        raise ValueError(f"{role} analysis receipt lacks an output record")
+    output_sha256 = output.get("sha256")
+    output_manifest = output.get("manifest")
+    if (
+        not isinstance(output_sha256, str)
+        or not _SHA256.fullmatch(output_sha256)
+        or not isinstance(output_manifest, dict)
+        or stable_digest(output_manifest) != output_sha256
+    ):
+        raise ValueError(f"{role} analysis output manifest failed integrity checks")
+
+    observation_properties = observation.get("properties")
+    if not isinstance(observation_properties, dict):
+        raise ValueError(f"{role} analysis observation lacks properties")
+    expected_observation_properties = {
+        "artifact_sha256": artifact_sha256,
+        "result_sha256": result_sha256,
+        "output_sha256": output_sha256,
+        "ghidra_selected": _comparison_profile_selected(result.get("ghidra")),
+        "native_graph_selected": _comparison_profile_selected(
+            receipt.get("normalization")
+        ),
+        "ecosystem_selected": _comparison_profile_selected(result.get("ecosystem")),
+        "ecosystem_graph_selected": _comparison_profile_selected(
+            receipt.get("ecosystem_normalization")
+        ),
+        "container_selected": _comparison_profile_selected(result.get("container")),
+        "mobile_selected": _comparison_profile_selected(result.get("mobile")),
+        "container_graph_selected": _comparison_profile_selected(
+            receipt.get("container_normalization")
+        ),
+        "mobile_graph_selected": _comparison_profile_selected(
+            receipt.get("mobile_normalization")
+        ),
+        "tool_run_receipts": _comparison_tool_run_receipts(result, role=role),
+    }
+    verified_observation = Observation(
+        collector="analysis.artifact",
+        version="5",
+        mode="derived",
+        source_uri=f"sha256:{artifact_sha256}",
+        retrieved_at=str(observation.get("retrieved_at", "")),
+        raw_sha256=raw_sha256,
+        properties=expected_observation_properties,
+    ).to_dict()
+    if verified_observation != observation:
+        raise ValueError(
+            f"{role} analysis observation does not match its verified receipt"
+        )
+    return result
+
+
+def _comparison_profile_selected(value: Any) -> bool:
+    if not isinstance(value, dict):
+        raise ValueError("analysis receipt profile must contain an object")
+    selected = value.get("selected")
+    if type(selected) is not bool:
+        raise ValueError("analysis receipt profile selected flag must be boolean")
+    return selected
+
+
+def _verified_comparison_methodologies(
+    result: dict[str, Any],
+    *,
+    role: str,
+) -> dict[str, dict[str, Any]]:
+    """Build artifact-independent method fingerprints from a verified result."""
+
+    configuration = result.get("configuration")
+    analyzer_results = result.get("analyzer_results")
+    if not isinstance(configuration, dict):
+        raise ValueError(f"{role} analysis receipt configuration must be an object")
+    if not isinstance(analyzer_results, list):
+        raise ValueError(f"{role} analysis receipt analyzer_results must be an array")
+
+    definitions = {
+        "composition": (
+            frozenset(
+                {
+                    ARTIFACT_DEPENDENCY_INVENTORY,
+                    ARTIFACT_MANIFEST_INVENTORY,
+                }
+            ),
+            ("ecosystem",),
+        ),
+        "static": (
+            frozenset(
+                {
+                    ARTIFACT_STATIC_INVENTORY,
+                    NATIVE_CALL_GRAPH,
+                    NATIVE_CONTROL_FLOW,
+                    NATIVE_DECOMPILE,
+                    NATIVE_PCODE,
+                }
+            ),
+            ("static", "ghidra"),
+        ),
+        "container": (
+            frozenset({ARTIFACT_CONTAINER_INVENTORY}),
+            ("container",),
+        ),
+        "mobile": (
+            frozenset({ARTIFACT_MOBILE_METADATA}),
+            ("mobile",),
+        ),
+    }
+    methodologies: dict[str, dict[str, Any]] = {}
+    for dimension, (capabilities, configuration_keys) in definitions.items():
+        method_analyzers: list[dict[str, Any]] = []
+        public_analyzers: list[dict[str, Any]] = []
+        for index, value in enumerate(analyzer_results):
+            if not isinstance(value, dict):
+                raise ValueError(
+                    f"{role} analysis receipt analyzer_results[{index}] must be an object"
+                )
+            try:
+                validated = AnalysisResult.from_dict(value)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"{role} analyzer result {index} failed validation"
+                ) from error
+            if validated.artifact_sha256 != result["artifact"]["sha256"]:
+                raise ValueError(
+                    f"{role} analyzer result {index} is not bound to its artifact"
+                )
+            relevant = sorted(
+                capabilities.intersection(validated.requested_capabilities)
+            )
+            if not relevant:
+                continue
+            method_analyzers.append(
+                {
+                    "name": validated.analyzer_name,
+                    "version": validated.analyzer_version,
+                    "tool_sha256": validated.tool_sha256,
+                    "limits_sha256": validated.limits_sha256,
+                    "capabilities": relevant,
+                }
+            )
+            public_analyzers.append(
+                {
+                    "name": validated.analyzer_name,
+                    "version": validated.analyzer_version,
+                    "tool_sha256": validated.tool_sha256,
+                    "limits_sha256": validated.limits_sha256,
+                }
+            )
+        method_analyzers.sort(key=canonical_json)
+        public_analyzers.sort(key=canonical_json)
+        semantic_configuration = {
+            key: _without_artifact_bound_plan_fields(configuration.get(key))
+            for key in configuration_keys
+        }
+        method = {
+            "schema_version": "resurgam.comparison-methodology.v1",
+            "dimension": dimension,
+            "analyzers": method_analyzers,
+            "semantic_configuration": semantic_configuration,
+        }
+        # Omit dimensions that were not selected. Their source profiles carry
+        # an explicit selected=false record and are not compared.
+        if method_analyzers or any(
+            semantic_configuration[key] is not None for key in configuration_keys
+        ):
+            methodologies[dimension] = {
+                "sha256": stable_digest(method),
+                "analyzers": public_analyzers,
+            }
+    return methodologies
+
+
+def _without_artifact_bound_plan_fields(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _without_artifact_bound_plan_fields(item)
+            for key, item in sorted(value.items())
+            if key != "plan_sha256"
+        }
+    if isinstance(value, list):
+        return [_without_artifact_bound_plan_fields(item) for item in value]
+    return value
+
+
+def _comparison_tool_run_receipts(
+    result: dict[str, Any],
+    *,
+    role: str,
+) -> list[str]:
+    tool_runs = result.get("tool_runs")
+    if not isinstance(tool_runs, list):
+        raise ValueError(f"{role} analysis receipt tool_runs must be an array")
+    receipts: list[str] = []
+    for index, tool_run in enumerate(tool_runs):
+        if not isinstance(tool_run, dict):
+            raise ValueError(
+                f"{role} analysis receipt tool_runs[{index}] must be an object"
+            )
+        digest = tool_run.get("receipt_sha256")
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ValueError(
+                f"{role} analysis receipt tool_runs[{index}] lacks a valid receipt digest"
+            )
+        receipts.append(digest)
+    return receipts
+
+
+def _read_verified_raw_payload(
+    case: CaseStore,
+    *,
+    collector: str,
+    digest: str,
+    max_bytes: int = 64 * 1024 * 1024,
+) -> bytes:
+    """Read a bounded raw receipt without following links or accepting races."""
+
+    if not _SHA256.fullmatch(digest):
+        raise ValueError("raw payload digest must be lowercase SHA-256")
+    directory = case.root / "raw" / collector
+    for candidate in (case.root / "raw", directory):
+        try:
+            directory_status = candidate.lstat()
+        except OSError as error:
+            raise ValueError(
+                f"cannot inspect raw receipt directory: {candidate}"
+            ) from error
+        if stat.S_ISLNK(directory_status.st_mode) or not stat.S_ISDIR(
+            directory_status.st_mode
+        ):
+            raise ValueError(f"raw receipt directory must be real: {candidate}")
+
+    path = directory / digest
+    return _read_verified_immutable_file(
+        path,
+        expected_sha256=digest,
+        expected_size=None,
+        max_bytes=max_bytes,
+        description="raw analysis receipt",
+    )
+
+
+def _verified_static_comparison_documents(
+    case: CaseStore,
+    analysis: dict[str, Any],
+) -> dict[str, Any] | None:
+    properties = analysis.get("properties")
+    if not isinstance(properties, dict):
+        raise ValueError("analysis record lacks properties")
+    result_sha256 = properties.get("result_sha256")
+    output_sha256 = properties.get("output_sha256")
+    output_manifest = properties.get("output_manifest")
+    output_path = properties.get("output_path")
+    if not isinstance(result_sha256, str) or not _SHA256.fullmatch(result_sha256):
+        raise ValueError("analysis record lacks a valid result digest")
+    if not isinstance(output_sha256, str) or not _SHA256.fullmatch(output_sha256):
+        raise ValueError("analysis record lacks a valid output digest")
+    if not isinstance(output_manifest, dict):
+        raise ValueError("verified analysis record lacks its output manifest")
+    expected_relative = Path("analysis") / "sha256" / result_sha256[:2] / result_sha256
+    if output_path != str(expected_relative):
+        raise ValueError("analysis output path does not match its result digest")
+    output = case.root / expected_relative
+    manifest = AnalysisStore(case.root / "analysis").manifest(output)
+    if manifest.digest != output_sha256:
+        raise ValueError("analysis output failed its recorded manifest digest")
+    if manifest.to_dict() != output_manifest:
+        raise ValueError("analysis output does not match its verified receipt manifest")
+    entries = {entry.path: entry for entry in manifest.entries if entry.kind == "file"}
+    documents: dict[str, Any] = {}
+    for name in ("imports", "exports", "functions"):
+        relative = f"static/{name}.json"
+        entry = entries.get(relative)
+        if entry is None:
+            continue
+        assert entry.size is not None
+        assert entry.sha256 is not None
+        payload = _read_verified_immutable_file(
+            output / relative,
+            expected_sha256=entry.sha256,
+            expected_size=entry.size,
+            max_bytes=AnalysisOutputLimits().max_file_bytes,
+            description=f"analysis output {relative}",
+        )
+        value = strict_json_loads(payload)
+        if not isinstance(value, dict):
+            raise ValueError(f"analysis output {relative} must contain an object")
+        documents[f"{name}.json"] = value
+    return documents or None
+
+
+def _read_verified_immutable_file(
+    path: Path,
+    *,
+    expected_sha256: str,
+    expected_size: int | None,
+    max_bytes: int | None,
+    description: str,
+    retain_payload: bool = True,
+    retained_prefix_bytes: int | None = None,
+) -> bytes:
+    """Read and hash one immutable regular file without accepting path races."""
+
+    if not _SHA256.fullmatch(expected_sha256):
+        raise ValueError(f"{description} has an invalid expected digest")
+    if expected_size is not None and (
+        isinstance(expected_size, bool) or expected_size < 0
+    ):
+        raise ValueError(f"{description} has an invalid expected size")
+    if max_bytes is not None and (isinstance(max_bytes, bool) or max_bytes < 0):
+        raise ValueError(f"{description} has an invalid byte limit")
+    if retained_prefix_bytes is not None and (
+        not retain_payload
+        or not isinstance(retained_prefix_bytes, int)
+        or isinstance(retained_prefix_bytes, bool)
+        or retained_prefix_bytes < 0
+    ):
+        raise ValueError(f"{description} has an invalid retained prefix limit")
+
+    try:
+        before = path.lstat()
+    except OSError as error:
+        raise ValueError(f"cannot inspect {description}: {path}") from error
+    if not _immutable_file_status_is_valid(
+        before,
+        expected_size=expected_size,
+        max_bytes=max_bytes,
+    ):
+        raise ValueError(f"{description} failed integrity checks: {path}")
+
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        raise ValueError(f"cannot open {description}: {path}") from error
+
+    payload = bytearray()
+    observed_digest = hashlib.sha256()
+    observed_size = 0
+    try:
+        opened = os.fstat(descriptor)
+        if not _immutable_file_status_is_valid(
+            opened,
+            expected_size=expected_size,
+            max_bytes=max_bytes,
+        ) or _immutable_file_identity(opened) != _immutable_file_identity(before):
+            raise ValueError(f"{description} failed integrity checks: {path}")
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            observed_size += len(chunk)
+            if max_bytes is not None and observed_size > max_bytes:
+                raise ValueError(f"{description} exceeds its byte limit: {path}")
+            observed_digest.update(chunk)
+            if retain_payload:
+                if retained_prefix_bytes is None:
+                    payload.extend(chunk)
+                else:
+                    remaining = retained_prefix_bytes - len(payload)
+                    if remaining > 0:
+                        payload.extend(chunk[:remaining])
+        opened_after = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+
+    try:
+        after = path.lstat()
+    except OSError as error:
+        raise ValueError(f"{description} changed while reading: {path}") from error
+    if (
+        not _immutable_file_status_is_valid(
+            opened_after,
+            expected_size=expected_size,
+            max_bytes=max_bytes,
+        )
+        or not _immutable_file_status_is_valid(
+            after,
+            expected_size=expected_size,
+            max_bytes=max_bytes,
+        )
+        or len(
+            {
+                _immutable_file_identity(status)
+                for status in (before, opened, opened_after, after)
+            }
+        )
+        != 1
+        or observed_size != after.st_size
+        or observed_digest.hexdigest() != expected_sha256
+    ):
+        raise ValueError(f"{description} failed integrity checks: {path}")
+    return bytes(payload)
+
+
+def _immutable_file_status_is_valid(
+    status: os.stat_result,
+    *,
+    expected_size: int | None,
+    max_bytes: int | None,
+) -> bool:
+    return (
+        stat.S_ISREG(status.st_mode)
+        and status.st_nlink == 1
+        and stat.S_IMODE(status.st_mode) == 0o400
+        and (expected_size is None or status.st_size == expected_size)
+        and (max_bytes is None or status.st_size <= max_bytes)
+    )
+
+
+def _immutable_file_identity(
+    status: os.stat_result,
+) -> tuple[int, int, int, int, int, int, int]:
+    return (
+        status.st_dev,
+        status.st_ino,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+        status.st_mode,
+        status.st_nlink,
+    )
+
+
 def _store_raw_payload(
     case: CaseStore,
     *,
@@ -2803,14 +4556,14 @@ def _store_raw_payload(
     except FileNotFoundError:
         destination_status = None
     if destination_status is not None:
-        if stat.S_ISLNK(destination_status.st_mode) or not stat.S_ISREG(
-            destination_status.st_mode
-        ):
-            raise ValueError(f"raw payload path must be a regular file: {destination}")
-        if _sha256_file(destination) != digest:
-            raise ValueError(
-                f"stored raw payload failed integrity check: {destination}"
-            )
+        _read_verified_immutable_file(
+            destination,
+            expected_sha256=digest,
+            expected_size=len(payload),
+            max_bytes=len(payload),
+            description="stored raw payload",
+            retain_payload=False,
+        )
         return destination, False
 
     descriptor, temporary_name = tempfile.mkstemp(
@@ -2835,10 +4588,14 @@ def _store_raw_payload(
         try:
             os.link(temporary, destination)
         except FileExistsError:
-            if _sha256_file(destination) != digest:
-                raise ValueError(
-                    f"stored raw payload failed integrity check: {destination}"
-                )
+            _read_verified_immutable_file(
+                destination,
+                expected_sha256=digest,
+                expected_size=len(payload),
+                max_bytes=len(payload),
+                description="stored raw payload",
+                retain_payload=False,
+            )
         else:
             created = True
         return destination, created
@@ -2881,6 +4638,7 @@ def _utc_now() -> datetime:
 __all__ = [
     "analyse_case_artifact",
     "artifact_entity",
+    "compare_case_artifacts",
     "commit_collection_batch",
     "commit_collection_batches",
     "decompose_case_artifact",
