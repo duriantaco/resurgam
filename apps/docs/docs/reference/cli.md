@@ -59,6 +59,10 @@ resurgam artifact plan DIGEST_OR_ENTITY --case CASE \
   --capability CAPABILITY [--tool REGISTERED_ANALYSER]
 resurgam artifact decompose DIGEST_OR_ENTITY --case CASE [--max-depth N]
 resurgam artifact analyse PATH_OR_DIGEST --case CASE [--ghidra]
+resurgam artifact compare BASELINE CANDIDATE --case CASE \
+  --question "Which observed release fields changed?" \
+  [--baseline-decomposition RECEIPT] \
+  [--candidate-decomposition RECEIPT]
 ```
 
 `plan` explains typed tool applicability. It does not run the analyser.
@@ -69,6 +73,19 @@ receive bounded mobile metadata/member-evidence analysis. Applicable profiles
 emit immutable result/receipt records and evidence-linked graph facts.
 Decomposition and analysis never execute an extracted child, package script,
 import, build backend, container image, or mobile application.
+
+`compare` requires two distinct case-attached artifacts and one completed
+analysis for each side. It revalidates the exact artifact and selected analysis
+evidence. If both artifacts have one verified depth-one `decompose` receipt,
+it also compares exact top-level member hashes/sizes; several receipts require
+the explicit decomposition selectors shown above. Missing, partial, or
+method-incompatible decomposition evidence cannot create directional member
+absence claims. The command publishes a bounded before/after record and leaves vulnerability
+applicability, reachability, and runtime behaviour as explicit unknown gates.
+The free-text question is preserved as analyst context; it is not automatically
+adjudicated. When several completed analyses exist, select them with
+`--baseline-analysis` and `--candidate-analysis`. See the reproducible
+[release comparison tutorial](/docs/release-comparison).
 
 ## Graph and findings
 

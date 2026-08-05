@@ -62,7 +62,7 @@ const config: Config = {
         src: "img/mark.svg",
       },
       items: [
-        { to: "/demo", label: "Case replay", position: "left" },
+        { to: "/demo", label: "Case replays", position: "left" },
         {
           to: "/docs/getting-started",
           label: "Run locally",
@@ -79,9 +79,9 @@ const config: Config = {
         {
           title: "Start",
           items: [
-            { label: "Interactive Juice Shop case replay", to: "/demo" },
+            { label: "Interactive release + OSINT replays", to: "/demo" },
             {
-              label: "Reproduce the investigation",
+              label: "Run the OSINT tutorial",
               to: "/docs/getting-started",
             },
             { label: "Capabilities", to: "/docs/capabilities" },
@@ -91,6 +91,10 @@ const config: Config = {
           title: "Workflows",
           items: [
             { label: "Artifact analysis", to: "/docs/artifact-analysis" },
+            {
+              label: "Release comparison",
+              to: "/docs/release-comparison",
+            },
             { label: "Technical OSINT", to: "/docs/technical-osint" },
             { label: "Reconstruction", to: "/docs/reconstruction" },
           ],

@@ -8,9 +8,16 @@
 reconstruction.**
 
 Resurgam is a local, case-based workbench for answering a practical question:
-**what can the evidence you actually possess establish about a software
-system?** It collects bounded public technical evidence, analyses supplied
-bytes, links every derived fact to a receipt, and keeps unknowns explicit.
+**what changed in this exact software release, and what evidence is still
+missing from the review?** It collects bounded public technical evidence,
+analyses supplied bytes, compares releases, links every derived fact to a
+receipt, and keeps unknowns explicit.
+
+The useful output is not “eight tools ran.” It is a review another analyst can
+challenge: the exact baseline and candidate bytes, observed field deltas in
+the covered layers, the evidence behind each change, what was not compared, and
+the next bounded test. Resurgam complements Ghidra and other specialist tools;
+it does not try to replace them.
 
 It is not a universal scanner. A website, server, mobile app, package, or
 device is the **subject** of an investigation. The domain, repository record,
@@ -21,6 +28,7 @@ CVE, archive, binary, firmware image, or runnable program you provide is the
 
 | Investigation subject | Concrete input Resurgam accepts | What it can establish now |
 | --- | --- | --- |
+| Two software releases | Two case-attached artifacts with completed analyses; run depth-one decomposition on both to include shipped members | An evidence-preserving comparison of exact byte anchors, artifact-envelope metadata, verified top-level archive-member hashes/sizes, available static binary metadata and recovered symbol names, manifest-derived package/dependency/script/entry-point/technology declarations, container metadata, and mobile metadata. Duplicate member paths are compared as multisets; partial decomposition and incompatible methods suppress unsafe add/remove claims. It does not explain source semantics, build an import/call graph, reconstruct installed files, emit an SBOM, or establish vulnerability applicability, reachability, runtime behaviour, safety, behavioural equivalence, or automatic approval |
 | Public website or web app | A concrete domain | Current system-resolver A/AAAA answers and one explicitly requested HTTPS-root observation: final URL, status, size and body digest; selected delivery/security headers; a separately verified TLS leaf; referenced scripts, styles, manifests, icons and origins from the returned HTML; inline-script hashes; and narrow rule-based technology indications. Referenced resources are inventoried, not fetched |
 | Live server or backend | A domain, or software/configuration bytes you obtained lawfully | Only the same public HTTPS edge for a domain, plus whatever offline evidence the supplied bytes contain. It does not scan ports, enumerate services, identify the origin host or OS, authenticate, inspect a private backend, or discover an internal network |
 | Deployed frontend | A concrete domain | The root document's selected HTML resource references and indicators. It does not download bundles, execute JavaScript, render the DOM, retrieve source maps, discover routes, or turn the public page into its private source repository |
@@ -154,6 +162,113 @@ resurgam artifact decompose "$DIGEST" --case package-review --max-depth 3
 resurgam artifact analyse "$DIGEST" --case package-review --json
 resurgam graph export --case package-review --output package-review.json
 ```
+
+## Real release-comparison tutorial
+
+This example compares two published, MIT-licensed
+[`urllib3`](https://pypi.org/project/urllib3/) wheels from PyPI.
+It is a useful first run because wheels contain real shipped package metadata,
+while remaining small and safe to inspect without importing or executing the
+package. Run it from a Resurgam checkout with Python 3.11 or newer. This route
+uses only in-process wheel and manifest analysis: **Docker and Ghidra are not
+needed**.
+
+```bash
+python3 -m pip install .
+
+TUTORIAL_WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/resurgam-urllib3.XXXXXX")"
+mkdir -p \
+  "$TUTORIAL_WORKSPACE/downloads/baseline" \
+  "$TUTORIAL_WORKSPACE/downloads/candidate"
+
+python3 -m pip download --no-deps --only-binary=:all: \
+  urllib3==2.6.3 --dest "$TUTORIAL_WORKSPACE/downloads/baseline"
+python3 -m pip download --no-deps --only-binary=:all: \
+  urllib3==2.7.0 --dest "$TUTORIAL_WORKSPACE/downloads/candidate"
+
+resurgam case create urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE"
+
+resurgam artifact add \
+  "$TUTORIAL_WORKSPACE/downloads/baseline/urllib3-2.6.3-py3-none-any.whl" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE"
+resurgam artifact add \
+  "$TUTORIAL_WORKSPACE/downloads/candidate/urllib3-2.7.0-py3-none-any.whl" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE"
+```
+
+Keep using the same shell so `TUTORIAL_WORKSPACE` remains set. The variable
+points to a disposable case root; after the tutorial, the whole temporary root
+can be discarded.
+
+Copy the two printed SHA-256 values into `BASELINE_SHA` and `CANDIDATE_SHA`,
+then analyse and compare the exact bytes:
+
+```bash
+resurgam artifact analyse "$BASELINE_SHA" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE"
+resurgam artifact analyse "$CANDIDATE_SHA" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE"
+
+resurgam artifact decompose "$BASELINE_SHA" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE" \
+  --max-depth 1
+resurgam artifact decompose "$CANDIDATE_SHA" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE" \
+  --max-depth 1
+
+resurgam artifact compare "$BASELINE_SHA" "$CANDIDATE_SHA" \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE" \
+  --question "What changed in the shipped urllib3 wheel?"
+
+resurgam dashboard \
+  --case urllib3-release-review \
+  --workspace "$TUTORIAL_WORKSPACE"
+```
+
+Open **Release comparisons** in the dashboard. You should see both exact hashes,
+the observed comparison outcome, change totals per analysis dimension, evidence-linked
+before/after values, and explicit gaps. In this wheel example, supported wheel
+metadata and manifest-derived declarations can be compared, while native symbol recovery remains
+partial for these Python wheels. Resurgam has not executed either release,
+proved CVE applicability, established reachability, or verified behavioural
+equivalence. Those gates therefore stay unknown instead of becoming a misleading
+green result. The `--question` text is recorded as review context; the comparison
+engine does not adjudicate that free-text question or approve the candidate.
+
+The tutorial was verified against these exact PyPI bytes:
+
+```text
+urllib3 2.6.3  bf272323e553dfb2e87d9bfd225ca7b0f467b919d7bbd355436d3fd37cb0acd4
+urllib3 2.7.0  9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897
+```
+
+For that pair, the comparison reports **21** observed scoped field deltas:
+two artifact fields, 18 top-level shipped members, and one declared-package
+record. Both wheels contain 42 regular members. Resurgam reports 15 changed
+`.py` files plus changed `METADATA`, `RECORD`, and `WHEEL` documents, with zero
+members added or removed; an independent ZIP inventory produced the same
+18/0/0 result. Versioned `.dist-info` roots are normalised without discarding
+the canonical `urllib3` distribution identity, so a normal release does not
+become a noisy remove/add cascade. Twenty-four unchanged members and five
+unchanged dependency declarations are suppressed.
+
+The member result establishes exact unpacked-content hashes and sizes, not
+what the Python edits mean. Resurgam still does **not** build a Python import or
+call graph, recover source semantics, resolve an SBOM, or decide whether a
+changed path is reachable or risky. Treat the 21 deltas as a substantially
+deeper but still scoped release-comparison result. The engine's `next_steps` are generic
+bounded follow-ups for unknown gates. It does not offer a behavior command for
+these non-runnable wheel records; supply an owned entry point or target-specific
+harness first. Any runtime-support or release-acceptance recommendation remains
+analyst-authored.
 
 Start a bounded public-evidence case:
 
@@ -346,7 +461,7 @@ limited to reviewing already collected DNS graph facts.
 - [Behavioural reconstruction](apps/docs/docs/reconstruction.md)
 - [Local analyst dashboard](apps/docs/docs/dashboard.md)
 - [CLI map](apps/docs/docs/reference/cli.md)
-- [Interactive OWASP Juice Shop evidence case](https://duriantaco.github.io/resurgam/demo)
+- [Interactive release-comparison and technical-OSINT replays](https://duriantaco.github.io/resurgam/demo)
 
 Preview the Docusaurus site locally:
 

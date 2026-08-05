@@ -10,7 +10,7 @@ const sidebars: SidebarsConfig = {
         "index",
         {
           type: "link",
-          label: "Interactive Juice Shop case replay",
+          label: "Interactive release + OSINT replays",
           href: "/demo",
         },
         "getting-started",
@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
       collapsed: false,
       items: [
         "artifact-analysis",
+        "release-comparison",
         "technical-osint",
         "reconstruction",
         "dashboard",

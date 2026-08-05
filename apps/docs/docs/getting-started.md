@@ -19,9 +19,9 @@ vulnerable training software released under the MIT License. That upstream fact
 is not a Resurgam discovery. This tutorial performs no exploitation and the
 reference case has zero findings.
 
-The [interactive public case](/demo) replays the captured result without making
-network requests from your browser. The steps below create the corresponding
-private local case.
+The [interactive replay page](/demo) includes this captured OSINT case. It
+makes no network requests from your browser. The steps below create the
+corresponding private local case.
 
 ## 1. Install Resurgam
 
