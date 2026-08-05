@@ -40,6 +40,7 @@ _PERCENT_ESCAPE = re.compile(r"%(?:[0-9A-Fa-f]{2})")
 _KNOWN_QUERY_KEYS = {
     "analyses": frozenset({"limit", "cursor"}),
     "artifacts": frozenset({"limit", "cursor"}),
+    "comparisons": frozenset({"limit", "cursor"}),
     "entities": frozenset({"limit", "cursor", "kind"}),
     "findings": frozenset({"limit", "cursor", "status", "severity"}),
     "graph": frozenset({"limit", "cursor", "focus", "depth"}),
@@ -282,6 +283,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             result = repository.artifacts(page)
         elif endpoint == "analyses":
             result = repository.analyses(page)
+        elif endpoint == "comparisons":
+            result = repository.comparisons(page)
         elif endpoint == "tool-runs":
             result = repository.tool_runs(page)
         else:

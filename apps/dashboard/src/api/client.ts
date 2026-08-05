@@ -3,6 +3,7 @@ import type {
   ApiErrorBody,
   ArtifactRecord,
   CaseResponse,
+  ComparisonRecord,
   FindingQuery,
   FindingRecord,
   GhidraCallEdge,
@@ -41,6 +42,7 @@ export class ApiError extends Error {
 export interface ApiClient {
   getCase(signal?: AbortSignal): Promise<CaseResponse>;
   getGraph(query?: GraphQuery, signal?: AbortSignal): Promise<GraphResponse>;
+  getComparisons(query?: PageQuery, signal?: AbortSignal): Promise<PageEnvelope<ComparisonRecord>>;
   getSubjectDossier(entityId: string, signal?: AbortSignal): Promise<SubjectDossierResponse>;
   getArtifacts(query?: PageQuery, signal?: AbortSignal): Promise<PageEnvelope<ArtifactRecord>>;
   getAnalyses(query?: PageQuery, signal?: AbortSignal): Promise<PageEnvelope<AnalysisRecord>>;
@@ -147,6 +149,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   return {
     getCase: (signal) => request<CaseResponse>(casePath, {}, signal),
     getGraph: (query = {}, signal) => request<GraphResponse>(`${casePath}/graph`, query, signal),
+    getComparisons: (query = {}, signal) =>
+      request<PageEnvelope<ComparisonRecord>>(`${casePath}/comparisons`, query, signal),
     getSubjectDossier: (entityId, signal) =>
       request<SubjectDossierResponse>(
         `${casePath}/entities/${encodeURIComponent(entityId)}/dossier`,

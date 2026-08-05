@@ -14,6 +14,11 @@ describe("dashboard routes", () => {
 
   it("falls back to overview for unsupported views", () => {
     expect(parseView("?view=graph")).toBe("graph");
+    expect(parseView("?view=comparisons")).toBe("comparisons");
     expect(parseView("?view=execute")).toBe("overview");
+  });
+
+  it("keeps legacy release-decision links working", () => {
+    expect(parseView("?view=decisions")).toBe("comparisons");
   });
 });

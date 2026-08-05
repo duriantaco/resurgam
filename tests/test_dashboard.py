@@ -186,9 +186,10 @@ class DashboardRepositoryTests(unittest.TestCase):
 
     def test_subject_dossier_rejects_unknown_or_malformed_entities(self) -> None:
         for entity_id in ("bad", "entity_" + "f" * 64):
-            with self.subTest(entity_id=entity_id), self.assertRaises(
-                DashboardQueryError
-            ) as raised:
+            with (
+                self.subTest(entity_id=entity_id),
+                self.assertRaises(DashboardQueryError) as raised,
+            ):
                 self.repository.subject_dossier(entity_id)
             self.assertEqual(raised.exception.status, 404)
 
@@ -241,6 +242,249 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertTrue(tool["receipt_available"])
         self.assertNotIn("prefix", canonical(tool))
         self.assertNotIn("private-image", canonical(tool))
+
+    def test_comparisons_project_a_bounded_decision_record(self) -> None:
+        comparison = _comparison_entity(self.records)
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(comparison)
+
+        response = self.repository.comparisons(PageRequest())
+
+        self.assertEqual(
+            response["schema_version"],
+            "resurgam.dashboard.comparisons-page.v1",
+        )
+        item = response["items"][0]
+        self.assertEqual(item["id"], comparison.id)
+        self.assertEqual(item["report_sha256"], "0" * 64)
+        self.assertEqual(
+            item["disposition"]["status"],
+            "observed-field-delta",
+        )
+        self.assertEqual(item["question_status"], "context-only")
+        self.assertEqual(item["dimensions"][1]["change_status"], "not-compared")
+        methodology = item["dimensions"][0]["methodology"]
+        self.assertEqual(methodology["status"], "comparable")
+        self.assertEqual(
+            methodology["baseline"]["analyzers"][0],
+            {
+                "name": "resurgam.ecosystem-manifest",
+                "version": "2",
+                "tool_sha256": "5" * 64,
+                "limits_sha256": "6" * 64,
+            },
+        )
+        self.assertFalse(methodology["baseline"]["truncated"])
+        self.assertEqual(item["changes"][0]["before"], {"version": "1.0.0"})
+        self.assertEqual(
+            item["change_counts"],
+            {
+                "observed": 3,
+                "retained": 1,
+                "retained_serialized_bytes": 512,
+            },
+        )
+        self.assertTrue(item["truncated"]["changes"])
+        self.assertIsNone(item["verification"])
+        self.assertNotIn("must-not-project", canonical(response))
+
+    def test_comparisons_normalize_legacy_v1_outcomes(self) -> None:
+        comparison = _comparison_entity(self.records)
+        for suffix, legacy_status in (
+            ("changed", "material-change-observed"),
+            ("matched", "no-material-change-observed"),
+        ):
+            properties = dict(comparison.properties)
+            properties["schema_version"] = "resurgam.artifact-comparison.v1"
+            properties.pop("question_status", None)
+            properties.pop("change_counts", None)
+            properties["dimensions"] = [
+                {key: value for key, value in dimension.items() if key != "methodology"}
+                for dimension in properties["dimensions"]
+            ]
+            properties["disposition"] = {
+                **properties["disposition"],
+                "status": legacy_status,
+            }
+            with CaseStore.open(self.workspace, "demo") as case:
+                case.add_entity(
+                    Entity(
+                        kind="artifact-comparison",
+                        key=f"urn:resurgam:artifact-comparison:legacy:{suffix}",
+                        label=f"legacy comparison {suffix}",
+                        properties=properties,
+                    )
+                )
+
+        response = self.repository.comparisons(PageRequest())
+        projected = {item["label"]: item for item in response["items"]}
+
+        self.assertEqual(
+            projected["legacy comparison changed"]["disposition"]["status"],
+            "observed-field-delta",
+        )
+        self.assertEqual(
+            projected["legacy comparison matched"]["disposition"]["status"],
+            "no-observed-field-delta",
+        )
+        self.assertEqual(
+            projected["legacy comparison changed"]["question_status"],
+            "context-only",
+        )
+        self.assertEqual(
+            projected["legacy comparison matched"]["question_status"],
+            "context-only",
+        )
+        self.assertEqual(
+            projected["legacy comparison changed"]["change_counts"],
+            {
+                "observed": 1,
+                "retained": 1,
+                "retained_serialized_bytes": None,
+            },
+        )
+        self.assertEqual(
+            projected["legacy comparison changed"]["dimensions"][0]["methodology"][
+                "status"
+            ],
+            "unavailable",
+        )
+
+    def test_comparison_methodology_analyzers_are_bounded(self) -> None:
+        comparison = _comparison_entity(self.records)
+        properties = dict(comparison.properties)
+        dimensions = [dict(dimension) for dimension in properties["dimensions"]]
+        methodology = dict(dimensions[0]["methodology"])
+        baseline = dict(methodology["baseline"])
+        baseline["analyzers"] = [
+            {
+                "name": f"owned-analyzer-{index}",
+                "version": "1",
+                "tool_sha256": f"{index:064x}",
+                "limits_sha256": "8" * 64,
+                "private": "must-not-project",
+            }
+            for index in range(20)
+        ]
+        methodology["baseline"] = baseline
+        dimensions[0]["methodology"] = methodology
+        properties["dimensions"] = dimensions
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(
+                Entity(
+                    kind="artifact-comparison",
+                    key="urn:resurgam:artifact-comparison:bounded-methodology",
+                    label="bounded methodology comparison",
+                    properties=properties,
+                )
+            )
+
+        response = self.repository.comparisons(PageRequest())
+        item = response["items"][0]
+        analyzers = item["dimensions"][0]["methodology"]["baseline"]["analyzers"]
+
+        self.assertEqual(len(analyzers), 8)
+        self.assertEqual(analyzers[-1]["name"], "owned-analyzer-7")
+        self.assertTrue(item["dimensions"][0]["methodology"]["baseline"]["truncated"])
+        self.assertNotIn("must-not-project", canonical(response))
+
+    def test_comparison_change_projection_balances_dimensions(self) -> None:
+        comparison = _comparison_entity(self.records)
+        properties = dict(comparison.properties)
+        changes = []
+        for dimension, count in (
+            ("artifact", 2),
+            ("shipped-files", 18),
+            ("composition", 1),
+        ):
+            for index in range(count):
+                changes.append(
+                    {
+                        "id": f"change-{dimension}-{index}",
+                        "dimension": dimension,
+                        "kind": "modified",
+                        "subject": {
+                            "kind": "artifact-member",
+                            "key": f"{dimension}:{index}",
+                            "label": f"{dimension} {index}",
+                        },
+                        "before": {"sha256": "1" * 64},
+                        "after": {"sha256": "2" * 64},
+                        "evidence_ids": [],
+                    }
+                )
+        properties["changes"] = changes
+        properties["change_counts"] = {
+            "observed": 21,
+            "retained": 21,
+            "retained_serialized_bytes": 8_192,
+        }
+        properties["truncated"] = {"changes": False}
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(
+                Entity(
+                    kind="artifact-comparison",
+                    key="urn:resurgam:artifact-comparison:balanced",
+                    label="balanced comparison",
+                    properties=properties,
+                )
+            )
+
+        response = self.repository.comparisons(PageRequest())
+        projected = response["items"][0]
+        projected_dimensions = [
+            change["dimension"] for change in projected["changes"]
+        ]
+
+        self.assertEqual(len(projected_dimensions), 12)
+        self.assertEqual(
+            projected_dimensions[:5],
+            ["artifact", "shipped-files", "composition", "artifact", "shipped-files"],
+        )
+        self.assertEqual(projected_dimensions.count("composition"), 1)
+        self.assertEqual(projected_dimensions.count("artifact"), 2)
+        self.assertEqual(projected_dimensions.count("shipped-files"), 9)
+        self.assertTrue(projected["truncated"]["changes"])
+
+    def test_comparison_pages_stay_below_the_api_response_ceiling(self) -> None:
+        comparison = _comparison_entity(self.records)
+        escape_heavy_gap = "\0" * 512
+        oversized_dimensions = [
+            {
+                "id": f"dimension-{index}",
+                "label": "bounded dimension",
+                "change_status": "not-compared",
+                "coverage_status": "unavailable",
+                "counts": {"added": 0, "removed": 0, "modified": 0},
+                "evidence_ids": [f"observation-{item}" for item in range(8)],
+                "gaps": [escape_heavy_gap for _ in range(8)],
+            }
+            for index in range(16)
+        ]
+        with CaseStore.open(self.workspace, "demo") as case:
+            for index in range(11):
+                properties = dict(comparison.properties)
+                properties["dimensions"] = oversized_dimensions
+                case.add_entity(
+                    Entity(
+                        kind="artifact-comparison",
+                        key=f"urn:resurgam:artifact-comparison:bounded:{index}",
+                        label=f"bounded comparison {index}",
+                        properties=properties,
+                    )
+                )
+
+        response = self.repository.comparisons(PageRequest(limit=500))
+
+        self.assertEqual(response["page"]["limit"], 10)
+        self.assertEqual(response["page"]["returned"], 10)
+        self.assertIsNotNone(response["page"]["next_cursor"])
+        self.assertLess(
+            len((canonical(response) + "\n").encode("utf-8")), 2 * 1024 * 1024
+        )
+        for item in response["items"]:
+            self.assertEqual(item["dimensions"], [])
+            self.assertTrue(item["truncated"]["dimensions"])
 
     def test_page_limits_fail_closed(self) -> None:
         for limit in (0, 501, True):
@@ -441,6 +685,7 @@ class DashboardServerTests(unittest.TestCase):
             "/graph?limit=10",
             "/artifacts",
             "/analyses",
+            "/comparisons",
             "/findings",
             "/observations",
             "/tool-runs",
@@ -827,6 +1072,132 @@ def _create_case(workspace: Path) -> dict[str, Entity]:
         case.link_relationship_evidence(relation.id, observation.id)
         case.add_finding(finding)
     return {"artifact": artifact, "analysis": analysis, "domain": domain}
+
+
+def _comparison_entity(records: dict[str, Entity]) -> Entity:
+    artifact = records["artifact"]
+    analysis = records["analysis"]
+    return Entity(
+        kind="artifact-comparison",
+        key="urn:resurgam:artifact-comparison:" + "9" * 64,
+        label="owned release comparison",
+        properties={
+            "schema_version": "resurgam.artifact-comparison.v2",
+            "report_sha256": "0" * 64,
+            "question": "What changed in the owned release?",
+            "question_status": "context-only",
+            "created_at": "2026-08-04T08:00:00Z",
+            "status": "partial",
+            "baseline": {
+                "artifact_id": artifact.id,
+                "analysis_id": analysis.id,
+                "label": "owned 1.0.0",
+                "sha256": "1" * 64,
+                "result_sha256": "2" * 64,
+                "evidence_ids": [],
+                "observed_at": "2026-08-02T00:00:00Z",
+            },
+            "candidate": {
+                "artifact_id": artifact.id,
+                "analysis_id": analysis.id,
+                "label": "owned 1.1.0",
+                "sha256": "3" * 64,
+                "result_sha256": "4" * 64,
+                "evidence_ids": [],
+                "observed_at": "2026-08-03T00:00:00Z",
+            },
+            "disposition": {
+                "status": "observed-field-delta",
+                "summary": "One declared package version changed.",
+                "caveat": "Runtime behavior was not compared.",
+            },
+            "dimensions": [
+                {
+                    "id": "composition",
+                    "label": "Declared composition",
+                    "change_status": "changed",
+                    "coverage_status": "complete",
+                    "counts": {"added": 0, "removed": 0, "modified": 1},
+                    "evidence_ids": [],
+                    "methodology": {
+                        "status": "comparable",
+                        "baseline": {
+                            "sha256": "7" * 64,
+                            "analyzers": [
+                                {
+                                    "name": "resurgam.ecosystem-manifest",
+                                    "version": "2",
+                                    "tool_sha256": "5" * 64,
+                                    "limits_sha256": "6" * 64,
+                                    "private": "must-not-project",
+                                }
+                            ],
+                            "private": "must-not-project",
+                        },
+                        "candidate": {
+                            "sha256": "7" * 64,
+                            "analyzers": [
+                                {
+                                    "name": "resurgam.ecosystem-manifest",
+                                    "version": "2",
+                                    "tool_sha256": "5" * 64,
+                                    "limits_sha256": "6" * 64,
+                                }
+                            ],
+                        },
+                    },
+                    "gaps": [],
+                },
+                {
+                    "id": "behavior",
+                    "label": "Runtime behavior",
+                    "change_status": "not-compared",
+                    "coverage_status": "unavailable",
+                    "counts": {"added": 0, "removed": 0, "modified": 0},
+                    "evidence_ids": [],
+                    "methodology": {
+                        "status": "not-run",
+                        "baseline": None,
+                        "candidate": None,
+                    },
+                    "gaps": ["No execution corpus was run."],
+                },
+            ],
+            "changes": [
+                {
+                    "id": "change_" + "a" * 64,
+                    "dimension": "package",
+                    "kind": "modified",
+                    "subject": {
+                        "kind": "package",
+                        "key": "pkg:pypi/owned",
+                        "label": "owned",
+                    },
+                    "before": {"version": "1.0.0"},
+                    "after": {"version": "1.1.0"},
+                    "evidence_ids": [],
+                    "private": "must-not-project",
+                }
+            ],
+            "change_counts": {
+                "observed": 3,
+                "retained": 1,
+                "retained_serialized_bytes": 512,
+            },
+            "verification": None,
+            "next_steps": [
+                {
+                    "capability": "behavior.differential",
+                    "reason": "Run an owned corpus.",
+                    "command": (
+                        "resurgam verify BASELINE CANDIDATE --cases CASES.json"
+                    ),
+                }
+            ],
+            "truncated": {"changes": False},
+            "private": "must-not-project",
+        },
+    )
 
 
 def _sha256(path: Path) -> str:
