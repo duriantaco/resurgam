@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnalystBriefView } from "./AnalystBriefView";
 import { EvidenceView } from "./EvidenceView";
 import { GraphView } from "./GraphView";
+import { InvestigationPlanView } from "./InvestigationPlanView";
 import { ReleaseArchiveView } from "./ReleaseArchiveView";
 import { ReproduceView } from "./ReproduceView";
 import { WebSurfaceView } from "./WebSurfaceView";
@@ -10,6 +11,7 @@ import styles from "./DemoWorkbench.module.css";
 
 const tabs: readonly { id: DemoTab; label: string }[] = [
   { id: "brief", label: "Analyst brief" },
+  { id: "investigation-plan", label: "Investigation plan" },
   { id: "web-surface", label: "Web surface" },
   { id: "release-artifact", label: "Release + archive" },
   { id: "graph", label: "Evidence graph" },
@@ -67,6 +69,51 @@ export function DemoWorkbench({ investigation }: DemoWorkbenchProps) {
   const unresolvedClaims = investigation.claims.filter(
     (claim) => claim.strength === "unresolved",
   ).length;
+
+  const renderTabContent = (tab: DemoTab) => {
+    switch (tab) {
+      case "brief":
+        return (
+          <AnalystBriefView
+            investigation={investigation}
+            onEvidence={showEvidence}
+          />
+        );
+      case "investigation-plan":
+        return <InvestigationPlanView investigation={investigation} />;
+      case "web-surface":
+        return (
+          <WebSurfaceView
+            investigation={investigation}
+            onEvidence={showEvidence}
+          />
+        );
+      case "release-artifact":
+        return (
+          <ReleaseArchiveView
+            investigation={investigation}
+            onEvidence={showEvidence}
+          />
+        );
+      case "graph":
+        return (
+          <GraphView
+            investigation={investigation}
+            onEvidence={showEvidence}
+          />
+        );
+      case "evidence":
+        return (
+          <EvidenceView
+            investigation={investigation}
+            selectedEvidenceId={selectedEvidenceId}
+            evidenceRefs={evidenceRefs}
+          />
+        );
+      case "reproduce":
+        return <ReproduceView investigation={investigation} />;
+    }
+  };
 
   return (
     <section className={styles.workbench} data-demo="public-investigation-demo">
@@ -179,90 +226,87 @@ export function DemoWorkbench({ investigation }: DemoWorkbenchProps) {
       </div>
 
       <div className={styles.tabList} role="tablist" aria-label="Investigation views">
-        {tabs.map((tab, index) => (
-          <button
-            type="button"
-            role="tab"
-            key={tab.id}
-            id={"investigation-tab-" + tab.id}
-            aria-controls={"investigation-panel-" + tab.id}
-            aria-selected={activeTab === tab.id}
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            className={activeTab === tab.id ? styles.activeTab : undefined}
-            onClick={() => setActiveTab(tab.id)}
-            onKeyDown={(event) => {
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-                return;
-              }
-              event.preventDefault();
-              if (event.key === "Home") {
-                moveTabFocus(0);
-              } else if (event.key === "End") {
-                moveTabFocus(tabs.length - 1);
-              } else {
-                const direction = event.key === "ArrowRight" ? 1 : -1;
-                moveTabFocus((index + direction + tabs.length) % tabs.length);
-              }
-            }}
-            ref={(node) => {
-              tabRefs.current[index] = node;
-            }}
-          >
-            <span>{String(index + 1).padStart(2, "0")}</span>
-            {tab.label}
-          </button>
-        ))}
+        {tabs.map((tab, index) => {
+          const active = activeTab === tab.id;
+          const tabIndex = tabButtonIndex(active);
+          const className = tabButtonClassName(active);
+          return (
+            <button
+              type="button"
+              role="tab"
+              key={tab.id}
+              id={"investigation-tab-" + tab.id}
+              aria-controls={"investigation-panel-" + tab.id}
+              aria-selected={active}
+              tabIndex={tabIndex}
+              className={className}
+              onClick={() => setActiveTab(tab.id)}
+              onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+                  return;
+                }
+                event.preventDefault();
+                if (event.key === "Home") {
+                  moveTabFocus(0);
+                } else if (event.key === "End") {
+                  moveTabFocus(tabs.length - 1);
+                } else {
+                  let direction = -1;
+                  if (event.key === "ArrowRight") {
+                    direction = 1;
+                  }
+                  moveTabFocus((index + direction + tabs.length) % tabs.length);
+                }
+              }}
+              ref={(node) => {
+                tabRefs.current[index] = node;
+              }}
+            >
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {tabs.map((tab) => {
         const active = activeTab === tab.id;
+        const tabIndex = tabPanelIndex(active);
         return (
           <div
             className={styles.tabPanel}
             role="tabpanel"
             id={"investigation-panel-" + tab.id}
             aria-labelledby={"investigation-tab-" + tab.id}
-            tabIndex={active ? 0 : undefined}
+            tabIndex={tabIndex}
             hidden={!active}
             key={tab.id}
           >
-            {tab.id === "brief" ? (
-              <AnalystBriefView
-                investigation={investigation}
-                onEvidence={showEvidence}
-              />
-            ) : null}
-            {tab.id === "web-surface" ? (
-              <WebSurfaceView
-                investigation={investigation}
-                onEvidence={showEvidence}
-              />
-            ) : null}
-            {tab.id === "release-artifact" ? (
-              <ReleaseArchiveView
-                investigation={investigation}
-                onEvidence={showEvidence}
-              />
-            ) : null}
-            {tab.id === "graph" ? (
-              <GraphView
-                investigation={investigation}
-                onEvidence={showEvidence}
-              />
-            ) : null}
-            {tab.id === "evidence" ? (
-              <EvidenceView
-                investigation={investigation}
-                selectedEvidenceId={selectedEvidenceId}
-                evidenceRefs={evidenceRefs}
-              />
-            ) : null}
-            {tab.id === "reproduce" ? (
-              <ReproduceView investigation={investigation} />
-            ) : null}
+            {renderTabContent(tab.id)}
           </div>
         );
       })}
     </section>
   );
+}
+
+function tabButtonIndex(active: boolean): 0 | -1 {
+  if (active) {
+    return 0;
+  }
+  return -1;
+}
+
+function tabPanelIndex(active: boolean): 0 | undefined {
+  if (active) {
+    return 0;
+  }
+  return undefined;
+}
+
+function tabButtonClassName(active: boolean): string | undefined {
+  if (active) {
+    return styles.activeTab;
+  }
+  return undefined;
 }

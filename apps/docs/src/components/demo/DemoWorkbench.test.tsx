@@ -46,7 +46,7 @@ describe("DemoWorkbench", () => {
     expect(inputSection).not.toBeNull();
     expect(
       within(inputSection as HTMLElement).getByText(
-        "Direct target HTTPS request and TLS probe: yes",
+        "Direct target HTTPS retrieval and TLS probe: yes",
       ),
     ).toBeInTheDocument();
     expect(
@@ -92,12 +92,32 @@ describe("DemoWorkbench", () => {
 
     briefTab.focus();
     fireEvent.keyDown(briefTab, { key: "ArrowRight" });
-    const webTab = screen.getByRole("tab", { name: /web surface/i });
-    expect(webTab).toHaveFocus();
-    expect(webTab).toHaveAttribute("aria-selected", "true");
-    fireEvent.keyDown(webTab, { key: "Home" });
+    const planTab = screen.getByRole("tab", { name: /investigation plan/i });
+    expect(planTab).toHaveFocus();
+    expect(planTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(planTab, { key: "Home" });
     expect(briefTab).toHaveFocus();
     expect(briefTab).toHaveAttribute("aria-selected", "true");
+    expect(fetchSpy).not.toHaveBeenCalled();
+  }, 15_000);
+
+  it("opens the coordinator preview without claiming a historical execution", () => {
+    render(<DemoWorkbench investigation={juiceShopCase} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /investigation plan/i }));
+    const planPanel = screen.getByRole("tabpanel", {
+      name: /investigation plan/i,
+    });
+
+    expect(
+      within(planPanel).getByRole("heading", {
+        name: "Turn the frozen case into one bounded next action.",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(planPanel).getByText("Preview only—not a captured coordinator run."),
+    ).toBeInTheDocument();
+    expect(within(planPanel).getByText("Plan digest")).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -283,7 +303,9 @@ describe("DemoWorkbench", () => {
       screen.getByRole("heading", { name: "Rebuild the same bounded case." }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/makes one direct https-root request.*separate verified tls probe/i),
+      screen.getByText(
+        /performs one direct.*https-root retrieval.*separate verified tls probe/i,
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/resurgam collect domain juice-shop.github.io/),

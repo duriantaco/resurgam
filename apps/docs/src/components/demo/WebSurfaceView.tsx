@@ -14,7 +14,7 @@ export function WebSurfaceView({
       <div className={styles.sectionHeading}>
         <div>
           <span className={styles.eyebrow}>
-            One HTTPS-root request + separate TLS probe
+            One HTTPS-root retrieval + separate TLS probe
           </span>
           <h2>A delivery snapshot—not a backend fingerprint.</h2>
         </div>

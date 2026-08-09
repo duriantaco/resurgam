@@ -17,7 +17,7 @@ export const juiceShopCase: DemoCase = {
   title: "OWASP Juice Shop v20.1.1 public software surface",
   capturedAt: "2026-08-03T13:45:20Z",
   question:
-    "What can we verify from one public HTTPS-root capture, one bounded release query, and exact supplied source bytes?",
+    "What can we verify from one public HTTPS-root retrieval, one bounded release query, and exact supplied source bytes?",
   answer:
     "The evidence establishes a reproducible delivery, release, and source-tree baseline. It does not establish application behaviour, backend architecture, vulnerability exposure, or an exact archive-to-commit binding.",
   verdict:
@@ -31,8 +31,9 @@ export const juiceShopCase: DemoCase = {
       id: "scope-domain",
       type: "Public domain",
       value: "juice-shop.github.io",
-      route: "System DNS resolution + one HTTPS-root request + separate verified TLS probe",
-      contact: "Direct target HTTPS request and TLS probe: yes",
+      route:
+        "System DNS resolution + one HTTPS-root retrieval + separate verified TLS probe",
+      contact: "Direct target HTTPS retrieval and TLS probe: yes",
       yielded: "HTTP delivery snapshot plus a separately probed TLS leaf",
       evidenceIds: [DNS_EVIDENCE, WEB_EVIDENCE],
     },
@@ -117,7 +118,7 @@ export const juiceShopCase: DemoCase = {
       status: "not-tested",
       title: "Private backend, framework, ports, or services",
       detail:
-        "The collector fetched one public HTTPS root. It did not crawl, execute JavaScript, scan ports, discover an origin, or inspect a private server.",
+        "The collector completed one public HTTPS-root retrieval operation, which may follow bounded same-origin redirects. It did not crawl, execute JavaScript, scan ports, discover an origin, or inspect a private server.",
       evidenceIds: [],
     },
   ],
@@ -148,6 +149,110 @@ export const juiceShopCase: DemoCase = {
       currentGap: "Zero findings here means not assessed—not safe.",
     },
   ],
+  coordinatorPreview: {
+    status: "deterministic-preview",
+    capturedExecution: false,
+    notice:
+      "This case was captured before the investigation coordinator existed. The view below applies the current request and capability-call vocabulary to the frozen facts, but it is not a stored plan or run receipt.",
+    request: {
+      goal:
+        "Move the exact supplied source archive toward a dependency and vulnerability assessment without contacting the target.",
+      targetKind: "artifact",
+      targetKey:
+        "sha256:4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911",
+      policy: {
+        maxSteps: 1,
+        maxNetworkSteps: 0,
+        networkPolicy: "deny",
+        allowActive: false,
+        allowedCapabilities: ["analysis.resurgam.static"],
+        allowedProviderKinds: ["analyzer", "collector"],
+        allowedRiskClasses: ["offline"],
+      },
+    },
+    provenance: {
+      graphSha256: null,
+      coverageSha256: null,
+      ledgerDigest: null,
+      requestDigest: null,
+      planDigest: null,
+    },
+    work: {
+      completed: [
+        {
+          capability: "artifact.supplied",
+          title: "Exact byte identity retained",
+          detail:
+            "The captured archive has an immutable SHA-256 identity and a retained source URI.",
+        },
+        {
+          capability: "analysis.archive-decomposition",
+          title: "Bounded archive decomposition completed",
+          detail:
+            "1,274 member occurrences were inventoried with zero skipped members. This is existing case state, not coordinator execution.",
+        },
+      ],
+      blocked: [],
+      unresolved: [
+        {
+          capability: null,
+          title: "Source semantics and route recovery",
+          detail:
+            "No source AST, route, or dataflow provider produced coverage in the frozen case.",
+        },
+        {
+          capability: "vulnerability.osv-package-version-query",
+          title: "Exact-version route is not yet applicable",
+          detail:
+            "No package-version subject exists in the capture. The coordinator cannot propose an exact OSV query until analysis recovers one.",
+        },
+        {
+          capability: null,
+          title: "Runtime behaviour",
+          detail:
+            "No runnable bundle, trace, or dynamic-analysis provider is available from these supplied source bytes.",
+        },
+      ],
+    },
+    nextActions: [
+      {
+        order: 1,
+        title: "Inspect the exact supplied bytes offline.",
+        capability: "analysis.resurgam.static",
+        provider: "resurgam.static",
+        providerKind: "analyzer",
+        toolName: "analysis.artifact",
+        toolVersion: "5",
+        mode: "derived",
+        riskClass: "offline",
+        networkRequired: false,
+        approvalRequired: false,
+        contact: "Local artifact only",
+        retryPolicy: "scope-change",
+        command:
+          "resurgam artifact analyse sha256:4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911 --case juice-shop-public",
+        rationale:
+          "Produce the bounded static and ecosystem inventory needed before package-version or vulnerability routes can be selected.",
+        limitSummary: [
+          "60 second timeout",
+          "1 GiB memory",
+          "64 MiB output",
+          "64 processes",
+        ],
+        definitionSha256: null,
+        executionSha256: null,
+      },
+    ],
+    remainingUnknowns: [
+      "Whether the archive is bound to the exact v20.1.1 tag commit",
+      "Which dependency versions are actually resolved or shipped",
+      "Which routes, trust boundaries, and data flows exist in the application",
+      "Whether any published advisory is applicable, reachable, or exploitable",
+      "Whether the public HTTPS root runs code from this supplied archive",
+    ],
+    generatePlanCommand:
+      "resurgam investigate plan --case juice-shop-public --goal 'Move the exact supplied source archive toward a dependency and vulnerability assessment without contacting the target.' --target-kind artifact --target-key 'sha256:4fea62157f767b362e50a765b1ec2a54c6f2324236a3ee257bb4de3e2ad73911' --allow-capability analysis.resurgam.static --allow-risk-class offline --max-steps 1 --max-network-steps 0 --deny-network",
+  },
   counts: {
     entities: 3_066,
     relationships: 3_096,
@@ -340,7 +445,7 @@ export const juiceShopCase: DemoCase = {
       title: "Public-domain to repository provenance remains unproven",
       strength: "unresolved",
       detail:
-        "The domain capture and GitHub release capture are independent observations. Familiar naming and OWASP project context do not create an evidence-backed ownership or deployment edge between them.",
+        "The domain capture and GitHub release capture are independent observations. Familiar naming and OWASP project context do not create a supported ownership or deployment edge between them.",
       evidenceIds: [WEB_EVIDENCE, RELEASE_EVIDENCE],
     },
     {
@@ -387,13 +492,14 @@ export const juiceShopCase: DemoCase = {
       id: WEB_EVIDENCE,
       collector: "web-surface",
       mode: "passive",
-      contact: "Network: direct HTTPS-root request plus separate verified TLS probe",
+      contact:
+        "Network: direct HTTPS-root retrieval plus separate verified TLS probe",
       sourceUri: "https://juice-shop.github.io/",
       capturedAt: "2026-08-03T13:45:14Z",
       rawSha256:
         "818b5cb0d9a077b06c66eec1ab6101c304d69b16ee2e123ef5d049cb8c265eee",
       summary:
-        "The explicit HTTPS-root request retained timestamped status, selected headers, body size, and body digest. A separate verified probe retained TLS facts; they are not cryptographically or session-bound to the HTTP response. The collector emitted zero technology signals and retained no response body.",
+        "The explicit HTTPS-root retrieval retained timestamped status, selected headers, body size, and body digest; bounded same-origin redirects may have added transport requests and redirect history was not retained. A separate verified probe retained TLS facts; they are not cryptographically or session-bound to the HTTP response. The collector emitted zero technology signals and retained no response body.",
     },
     {
       id: RELEASE_EVIDENCE,

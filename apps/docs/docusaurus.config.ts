@@ -13,8 +13,7 @@ if (!baseUrl.startsWith("/") || !baseUrl.endsWith("/")) {
 
 const config: Config = {
   title: "Resurgam",
-  tagline:
-    "Authorised technical OSINT, artifact reverse engineering, and verified reconstruction",
+  tagline: "Automated reverse engineering and technical reconnaissance",
   favicon: "img/mark.svg",
   url: siteUrl,
   baseUrl,
@@ -79,9 +78,9 @@ const config: Config = {
         {
           title: "Start",
           items: [
-            { label: "Interactive release + OSINT replays", to: "/demo" },
+            { label: "Interactive investigation replays", to: "/demo" },
             {
-              label: "Run the OSINT tutorial",
+              label: "Run the public investigation tutorial",
               to: "/docs/getting-started",
             },
             { label: "Capabilities", to: "/docs/capabilities" },
@@ -95,6 +94,8 @@ const config: Config = {
               label: "Release comparison",
               to: "/docs/release-comparison",
             },
+            { label: "SBOM interchange", to: "/docs/sbom" },
+            { label: "Investigation coordinator", to: "/docs/investigation" },
             { label: "Technical OSINT", to: "/docs/technical-osint" },
             { label: "Reconstruction", to: "/docs/reconstruction" },
           ],
@@ -114,7 +115,7 @@ const config: Config = {
       {
         name: "description",
         content:
-          "Case-based technical OSINT, artifact reverse engineering, and behaviourally verified software reconstruction.",
+          "Automated reverse engineering and technical reconnaissance for authorised software investigations.",
       },
       { name: "theme-color", content: "#081014" },
     ],

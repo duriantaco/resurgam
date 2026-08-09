@@ -2,6 +2,7 @@ export type ClaimStrength = "observed" | "inferred" | "unresolved";
 
 export type DemoTab =
   | "brief"
+  | "investigation-plan"
   | "web-surface"
   | "release-artifact"
   | "graph"
@@ -43,6 +44,70 @@ export interface NextStepRecord {
   readonly objective: string;
   readonly action: string;
   readonly currentGap: string;
+}
+
+export interface InvestigationPolicyPreview {
+  readonly maxSteps: number;
+  readonly maxNetworkSteps: number;
+  readonly networkPolicy: "propose" | "deny";
+  readonly allowActive: boolean;
+  readonly allowedCapabilities: readonly string[];
+  readonly allowedProviderKinds: readonly ("collector" | "analyzer")[];
+  readonly allowedRiskClasses: readonly string[];
+}
+
+export interface InvestigationWorkPreview {
+  readonly capability: string | null;
+  readonly title: string;
+  readonly detail: string;
+}
+
+export interface CapabilityCallPreview {
+  readonly order: number;
+  readonly title: string;
+  readonly capability: string;
+  readonly provider: string;
+  readonly providerKind: "collector" | "analyzer";
+  readonly toolName: string;
+  readonly toolVersion: string;
+  readonly mode: string;
+  readonly riskClass: string;
+  readonly networkRequired: boolean;
+  readonly approvalRequired: boolean;
+  readonly contact: string;
+  readonly retryPolicy: string;
+  readonly command: string;
+  readonly rationale: string;
+  readonly limitSummary: readonly string[];
+  readonly definitionSha256: string | null;
+  readonly executionSha256: string | null;
+}
+
+export interface InvestigationCoordinatorPreview {
+  readonly status: "deterministic-preview";
+  readonly capturedExecution: false;
+  readonly notice: string;
+  readonly request: {
+    readonly goal: string;
+    readonly targetKind: string;
+    readonly targetKey: string;
+    readonly policy: InvestigationPolicyPreview;
+  };
+  readonly provenance: {
+    readonly graphSha256: string | null;
+    readonly coverageSha256: string | null;
+    readonly ledgerDigest: string | null;
+    readonly requestDigest: string | null;
+    readonly planDigest: string | null;
+  };
+  readonly work: {
+    readonly completed: readonly InvestigationWorkPreview[];
+    readonly blocked: readonly InvestigationWorkPreview[];
+    readonly unresolved: readonly InvestigationWorkPreview[];
+  };
+  readonly nextActions: readonly CapabilityCallPreview[];
+  readonly remainingUnknowns: readonly string[];
+  readonly generatePlanCommand: string;
 }
 
 export interface InventoryCountRecord {
@@ -100,6 +165,7 @@ export interface DemoCase {
   readonly scopedInputs: readonly ScopeInputRecord[];
   readonly assessments: readonly AssessmentRecord[];
   readonly nextSteps: readonly NextStepRecord[];
+  readonly coordinatorPreview: InvestigationCoordinatorPreview;
   readonly counts: {
     readonly entities: number;
     readonly relationships: number;
