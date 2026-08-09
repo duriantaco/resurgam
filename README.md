@@ -741,7 +741,7 @@ as potentially sensitive. Read [SECURITY.md](SECURITY.md) and the
 ```bash
 python3 -m pip install -e '.[dev]'
 ruff check .
-PYTHONDONTWRITEBYTECODE=1 python3 -W error -m unittest discover -s tests -v
+PYTHONDONTWRITEBYTECODE=1 pytest .
 
 npm --prefix apps/dashboard ci
 npm --prefix apps/dashboard run ci
