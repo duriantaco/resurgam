@@ -404,8 +404,11 @@ class SandboxRunnerTests(unittest.TestCase):
             """,
         )
 
-        observation = _local_runner().run(ExecutionRequest(target=target))
+        observation = _local_runner(timeout_seconds=10.0).run(
+            ExecutionRequest(target=target)
+        )
 
+        self.assertFalse(observation.timed_out)
         self.assertIsNone(observation.exit_code)
         self.assertEqual(observation.signal, signal.SIGTERM)
         self.assertEqual(observation.signal_source, "waitpid")
