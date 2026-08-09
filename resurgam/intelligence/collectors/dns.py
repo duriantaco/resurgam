@@ -1,4 +1,4 @@
-"""System-resolver DNS collector for public domain seeds."""
+"""System-resolver DNS collector for reviewed concrete domain seeds."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class DNSCollector:
         seed_kinds=("domain",),
         mode="passive",
         network_required=True,
-        description="Resolve public A and AAAA addresses using the system resolver.",
+        description="Resolve A and AAAA addresses using the system resolver.",
     )
 
     def __init__(
@@ -90,16 +90,15 @@ class DNSCollector:
             raw_sha256=hashlib.sha256(raw_payload).hexdigest(),
             properties={"answer_count": len(addresses)},
         )
-        domain_entity = (
-            seed
-            if seed.key == domain
-            else Entity(
+        if seed.key == domain:
+            domain_entity = seed
+        else:
+            domain_entity = Entity(
                 kind="domain",
                 key=domain,
                 label=domain,
                 properties=dict(seed.properties),
             )
-        )
         entities = tuple(
             Entity(
                 kind="ip",

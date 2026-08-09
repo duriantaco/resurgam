@@ -9,8 +9,7 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import unquote, urljoin, urlsplit
 
-
-WEB_EXPOSURE_SCHEMA = "resurgam.web-html-exposure.v1"
+WEB_EXPOSURE_SCHEMA = "resurgam.web-html-exposure.v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,18 +57,27 @@ def inventory_html_exposure(
 ) -> dict[str, Any]:
     """Inventory references without fetching or retaining document content."""
 
-    selected_limits = limits or WebExposureLimits()
+    if limits is None:
+        selected_limits = WebExposureLimits()
+    elif isinstance(limits, WebExposureLimits):
+        selected_limits = limits
+    else:
+        raise TypeError("limits must be WebExposureLimits")
     if not isinstance(body, bytes):
         raise TypeError("HTML body must be bytes")
     if len(body) > selected_limits.max_body_bytes:
         raise ValueError("HTML body exceeds the configured byte limit")
     if not isinstance(document_url, str) or not document_url:
         raise ValueError("document_url must be non-empty text")
-    rendered_content_type = (content_type or "").casefold()
-    if rendered_content_type and not any(
-        marker in rendered_content_type
-        for marker in ("text/html", "application/xhtml+xml")
-    ):
+    if content_type is not None and not isinstance(content_type, str):
+        raise TypeError("content_type must be text or None")
+    rendered_content_type = ""
+    if content_type:
+        rendered_content_type = content_type.split(";", 1)[0].strip().casefold()
+    if rendered_content_type and rendered_content_type not in {
+        "text/html",
+        "application/xhtml+xml",
+    }:
         return {
             "schema_version": WEB_EXPOSURE_SCHEMA,
             "status": "not-applicable",
@@ -83,14 +91,59 @@ def inventory_html_exposure(
             "limits": selected_limits.to_dict(),
             "limits_hit": [],
             "skipped_references": 0,
+            "parse_failures": 0,
+            "omitted": {
+                "resources": 0,
+                "referenced_origins": 0,
+                "inline_scripts": 0,
+                "generators": 0,
+            },
         }
     parser = _ExposureParser(document_url, selected_limits)
     try:
-        parser.feed(body.decode("utf-8", errors="replace"))
+        charset = _html_charset(content_type)
+        parser.feed(body.decode(charset, errors="strict"))
         parser.close()
-    except (RecursionError, ValueError):
+    except (RecursionError, UnicodeError, ValueError):
         parser.failed = True
     return parser.result()
+
+
+def _html_charset(content_type: str | None) -> str:
+    """Return a small reviewed charset set or refuse an ambiguous declaration."""
+
+    if not content_type or ";" not in content_type:
+        return "utf-8"
+    declarations: list[str] = []
+    for parameter in content_type.split(";")[1:]:
+        name, separator, raw_value = parameter.partition("=")
+        if not separator or name.strip().casefold() != "charset":
+            continue
+        value = raw_value.strip().strip('"\'').casefold()
+        if not value:
+            raise ValueError("HTML content type has an empty charset")
+        declarations.append(value)
+    if not declarations:
+        return "utf-8"
+    if len(set(declarations)) != 1:
+        raise ValueError("HTML content type has conflicting charsets")
+    aliases = {
+        "ascii": "ascii",
+        "iso-8859-1": "iso-8859-1",
+        "latin-1": "iso-8859-1",
+        "latin1": "iso-8859-1",
+        "us-ascii": "ascii",
+        "utf-8": "utf-8",
+        "utf-16": "utf-16",
+        "utf-16be": "utf-16be",
+        "utf-16le": "utf-16le",
+        "utf8": "utf-8",
+        "windows-1252": "windows-1252",
+    }
+    selected = aliases.get(declarations[0])
+    if selected is None:
+        raise ValueError("HTML content type declares an unsupported charset")
+    return selected
 
 
 class _ExposureParser(HTMLParser):
@@ -107,6 +160,10 @@ class _ExposureParser(HTMLParser):
         self.markers: set[str] = set()
         self.limits_hit: set[str] = set()
         self.skipped_references = 0
+        self.resources_omitted = 0
+        self.origins_omitted = 0
+        self.inline_scripts_omitted = 0
+        self.generators_omitted = 0
         self.failed = False
         self._inline_script: dict[str, Any] | None = None
         self._inline_chunks: list[str] = []
@@ -187,12 +244,14 @@ class _ExposureParser(HTMLParser):
         if name == "meta" and attributes.get("name", "").casefold() == "generator":
             content = attributes.get("content")
             if content:
+                generator = _bounded_text(content, self.limits.max_text_bytes)
+                if not generator or generator in self.generators:
+                    return
                 if len(self.generators) >= self.limits.max_generator_entries:
                     self.limits_hit.add("generator-entry-limit")
+                    self.generators_omitted += 1
                 else:
-                    self.generators.add(
-                        _bounded_text(content, self.limits.max_text_bytes)
-                    )
+                    self.generators.add(generator)
 
     def handle_startendtag(
         self,
@@ -211,6 +270,7 @@ class _ExposureParser(HTMLParser):
         payload = "".join(self._inline_chunks).encode("utf-8")
         if len(self.inline_scripts) >= self.limits.max_inline_scripts:
             self.limits_hit.add("inline-script-limit")
+            self.inline_scripts_omitted += 1
         else:
             self.inline_scripts.append(
                 {
@@ -242,22 +302,27 @@ class _ExposureParser(HTMLParser):
         origin = str(reference["origin"])
         if origin not in self.origins and len(self.origins) >= self.limits.max_origins:
             self.limits_hit.add("referenced-origin-limit")
+            self.origins_omitted += 1
         else:
             self.origins.add(origin)
+        bounded_resource_type = None
+        if resource_type:
+            bounded_resource_type = _bounded_text(
+                resource_type,
+                self.limits.max_text_bytes,
+            )
+        bounded_integrity = None
+        if integrity:
+            bounded_integrity = _bounded_text(
+                integrity,
+                self.limits.max_text_bytes,
+            )
         record = {
             "kind": kind,
             "url": reference,
             "same_origin": origin == self.document_url["origin"],
-            "type": (
-                _bounded_text(resource_type, self.limits.max_text_bytes)
-                if resource_type
-                else None
-            ),
-            "integrity": (
-                _bounded_text(integrity, self.limits.max_text_bytes)
-                if integrity
-                else None
-            ),
+            "type": bounded_resource_type,
+            "integrity": bounded_integrity,
             "fetched": False,
         }
         key = (
@@ -272,15 +337,22 @@ class _ExposureParser(HTMLParser):
             return
         if len(self.resources) >= self.limits.max_resources:
             self.limits_hit.add("resource-limit")
+            self.resources_omitted += 1
             return
         self.resources[key] = record
 
     def result(self) -> dict[str, Any]:
         if self._inline_script is not None:
             self.handle_endtag("script")
+        status = "complete"
+        if self.failed or self.limits_hit:
+            status = "partial"
+        parse_failures = 0
+        if self.failed:
+            parse_failures = 1
         return {
             "schema_version": WEB_EXPOSURE_SCHEMA,
-            "status": "partial" if self.failed or self.limits_hit else "complete",
+            "status": status,
             "document_url": self.document_url,
             "base_url": self.base_url,
             "resources": [self.resources[key] for key in sorted(self.resources)],
@@ -298,6 +370,13 @@ class _ExposureParser(HTMLParser):
             "limits": self.limits.to_dict(),
             "limits_hit": sorted(self.limits_hit),
             "skipped_references": self.skipped_references,
+            "parse_failures": parse_failures,
+            "omitted": {
+                "resources": self.resources_omitted,
+                "referenced_origins": self.origins_omitted,
+                "inline_scripts": self.inline_scripts_omitted,
+                "generators": self.generators_omitted,
+            },
         }
 
 
@@ -329,16 +408,23 @@ def _safe_reference(
     except UnicodeError:
         return None
     scheme = parsed.scheme.casefold()
-    default_port = 443 if scheme == "https" else 80
-    authority = host if port in {None, default_port} else f"{host}:{port}"
+    default_port = 80
+    if scheme == "https":
+        default_port = 443
+    authority = host
+    if port not in {None, default_port}:
+        authority = f"{host}:{port}"
     origin = f"{scheme}://{authority}"
     path = _sanitized_path(parsed.path or "/")
     query = parsed.query.encode("utf-8")
+    query_sha256 = None
+    if query:
+        query_sha256 = hashlib.sha256(query).hexdigest()
     return {
         "origin": origin,
         "path": path,
         "query_present": bool(parsed.query),
-        "query_sha256": hashlib.sha256(query).hexdigest() if query else None,
+        "query_sha256": query_sha256,
         "fragment_present": bool(parsed.fragment),
         "reference_sha256": hashlib.sha256(joined.encode("utf-8")).hexdigest(),
     }
