@@ -246,6 +246,31 @@ describe("documentation audit policy", () => {
     }
   });
 
+  it("allows the optional public input directory to be absent", () => {
+    const root = createDocumentationRoot();
+    try {
+      rmSync(join(root, "public"), { recursive: true });
+
+      expect(findRiskyDocumentationImages(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a missing required documentation input directory", () => {
+    const root = createDocumentationRoot();
+    try {
+      const docsRoot = join(root, "docs");
+      rmSync(docsRoot, { recursive: true });
+
+      expect(() => findRiskyDocumentationImages(root)).toThrow(
+        `required documentation input is missing: ${docsRoot}`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("finds a HEIF compatible brand beyond the initial 64 bytes", () => {
     const root = createDocumentationRoot();
     try {

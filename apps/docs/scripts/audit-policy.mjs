@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const INPUT_ROOTS = ["docs", "src", "static", "public"];
+const OPTIONAL_INPUT_ROOTS = new Set(["public"]);
 const ALLOWED_ADVISORY_URLS = new Set([
   "https://github.com/advisories/GHSA-w3rx-r6r6-pgpr",
   "https://github.com/advisories/GHSA-5p2g-fcmc-qvqq",
@@ -173,8 +174,7 @@ export function evaluateAuditReport(report, imageSizeVersion) {
   };
 }
 
-function* walkFiles(root) {
-  const stat = lstatSync(root);
+function* walkFiles(root, stat = lstatSync(root)) {
   if (stat.isSymbolicLink()) {
     throw new Error(`documentation input cannot be a symbolic link: ${root}`);
   }
@@ -287,7 +287,15 @@ function riskyImageFormat(descriptor, fileSize) {
 export function findRiskyDocumentationImages(appRoot = APP_ROOT) {
   const risky = [];
   for (const relativeRoot of INPUT_ROOTS) {
-    for (const path of walkFiles(join(appRoot, relativeRoot))) {
+    const root = join(appRoot, relativeRoot);
+    const stat = lstatSync(root, { throwIfNoEntry: false });
+    if (stat === undefined) {
+      if (OPTIONAL_INPUT_ROOTS.has(relativeRoot)) {
+        continue;
+      }
+      throw new Error(`required documentation input is missing: ${root}`);
+    }
+    for (const path of walkFiles(root, stat)) {
       const descriptor = openSync(path, "r");
       let format;
       try {
