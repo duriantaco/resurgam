@@ -44,10 +44,19 @@ initial report. A maintainer may request a synthetic reproducer instead.
 - Collect only public data you may lawfully access, use authenticated sources
   only with permission, and inspect only artifacts or software you own or are
   authorised to analyse.
-- Current network collection is limited to system-resolver DNS and fixed-host
-  OSV and GitHub release APIs. Resurgam does not currently crawl arbitrary
-  websites, acquire remote artifacts, run Nmap or Naabu, or perform active
-  scanning.
+- Current network collection is limited to system-resolver DNS; fixed-host
+  OSV, GitHub release, and opt-in crt.sh queries; and an explicitly selected
+  concrete domain's bounded HTTPS root. Certificate Transparency collection
+  discloses the reviewed name to crt.sh but neither resolves nor contacts that
+  domain. Resurgam does not crawl arbitrary websites, acquire remote artifacts,
+  run Nmap or Naabu, or perform active scanning.
+- Artifact-derived DNS/HTTPS-root pivots require the exact offline plan digest,
+  which binds the artifact, full exported graph, complete coverage snapshot,
+  recovered candidates, prior-action posture, collector profile, limits, and
+  contact scope. The final transaction rechecks graph and coverage before case
+  publication. That atomicity cannot undo DNS, TLS, or HTTP contact already
+  made; concurrent local runners can both contact a target before one commit
+  wins. Cases remain a trusted single-user boundary.
 - A GitHub token can be read from a named environment variable and is not
   intentionally persisted, but Resurgam has no credential vault or general
   authenticated-collector approval system.

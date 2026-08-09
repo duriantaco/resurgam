@@ -281,11 +281,35 @@ services, or establish ownership. Resolution is a blocking call governed by
 the host resolver, including its timeout, caching, upstream choice, and DNS
 privacy properties.
 
-The OSV and GitHub release collectors use a bounded HTTPS client restricted to
-fixed upstream hosts and the default HTTPS port. It enforces a request timeout,
-response-size limit, restricted redirect destinations, and strict JSON
-parsing. It does not provide a general URL fetcher or arbitrary-site SSRF
-boundary.
+The OSV, GitHub release, and Certificate Transparency collectors use a bounded
+HTTPS client restricted to fixed upstream hosts and the default HTTPS port. It
+enforces a request timeout, response-size limit, restricted redirect
+destinations, and strict JSON parsing. Certificate Transparency is opt-in and
+issues two fixed-host crt.sh queries, one for the apex and one for its
+subdomain wildcard. It discloses the reviewed name to crt.sh but neither
+resolves nor contacts that domain; logged issuance is not evidence that a name
+currently exists. These collectors do not provide a general URL fetcher or
+arbitrary-site SSRF boundary.
+
+The opt-in web-surface collector is the one current direct-target route. It
+rejects wildcard and literal-IP seeds, rejects non-global resolved addresses,
+pins HTTP connections to the validated address set, performs a separate
+verified TLS probe, and retrieves only the HTTPS root plus at most ten
+same-origin redirects. It records bounded metadata and a body digest rather
+than retaining the body, and it does not fetch referenced resources or crawl
+links. The system resolver call can disclose the name and follows host resolver
+policy without a Resurgam-enforced wall-clock timeout.
+
+Artifact-derived DNS/HTTPS-root pivots first produce an offline approval
+document bound to the exact artifact, full exported graph, complete coverage
+snapshot, bounded candidate projection, prior-action posture, collector
+profile, limits, and contact scope. Execution revalidates that state before
+contact and atomically rechecks graph and coverage before publishing the case
+records. This protects case consistency, not network-effect atomicity: a
+concurrent write can make publication fail after DNS/TLS/HTTP contact occurred,
+and two local executors can both contact a target before a commit wins. The
+current trusted single-user model is the concurrency boundary; this is not a
+multi-user job lease or distributed exactly-once system.
 
 GitHub authentication is optional and limited to reading a token from a named
 environment variable for the request. The token value is not stored in the
@@ -331,8 +355,9 @@ not establish a vulnerability, ownership, reachability, or permission to scan.
 
 Every current collection or derivation is labelled:
 
-- **Passive:** system-resolver DNS, OSV records, and public GitHub release
-  metadata.
+- **Passive:** system-resolver DNS, OSV records, public GitHub release
+  metadata, explicitly selected crt.sh records, and the explicitly selected
+  bounded HTTPS-root surface.
 - **Authenticated:** GitHub release metadata using the explicitly named token
   environment variable.
 - **Supplied:** a local file deliberately added by the user.
@@ -351,9 +376,9 @@ least-privilege secret references and an auditable approval workflow.
 
 ### Internet and source-content threats
 
-Current DNS, OSV, and GitHub sources—and future RDAP, Certificate
-Transparency, HTTP, registry, repository, mobile-store, and advisory
-sources—are external and potentially malicious. Threats include:
+Current DNS, OSV, GitHub, crt.sh, and bounded HTTPS-root sources—and future
+RDAP, registry, repository, mobile-store, and advisory sources—are external and
+potentially malicious. Threats include:
 
 - SSRF and access to loopback, link-local, private, metadata, or newly resolved
   addresses

@@ -14,7 +14,7 @@ domain into an unbounded instruction to investigate a company or network.
 
 | Investigation subject | Input | Implemented public collection | Important missing evidence |
 | --- | --- | --- | --- |
-| Website/web app | Concrete domain | Current A/AAAA plus an explicitly selected observation starting at one HTTPS root: final URL, selected headers/status/size/body digest, separately verified TLS leaf, bounded HTML resource/origin references, inline-script hashes and narrow technology indications | Other paths, fetched assets, browser-rendered application, source maps, APIs, private backend, accounts |
+| Website/web app | Concrete domain | Current system-resolver A/AAAA plus an explicitly selected separate TLS probe and one retrieval operation starting at the HTTPS root, which may follow bounded same-origin redirects: final URL, selected headers/status/size/body digest, bounded HTML resource/origin references, inline-script hashes and narrow technology indications | Other paths, fetched assets, browser-rendered application, source maps, APIs, private backend, accounts |
 | Live server/device | Domain | The same bounded public HTTPS edge only | Ports, services, operating system, origin host, network topology, authenticated state, device control |
 | Public software project | GitHub `OWNER/REPOSITORY` | First bounded page of public releases and release assets | Commits, source analysis, issues/PRs, tag/build/artifact provenance |
 | Published vulnerability | CVE or GHSA | One attributed OSV record, aliases, affected-package declarations, references | Whether a case artifact is affected, code is reachable, or exploitation is possible |
@@ -38,12 +38,21 @@ resurgam graph show --case juice-shop-public
 
 The collectors cross different contact boundaries:
 
-- `dns` uses the system resolver and records current global A/AAAA answers. It
-  does not obtain authoritative TTLs or a CNAME chain.
+- `dns` uses the system resolver and records current parseable A/AAAA answers,
+  annotating whether each address is globally routable. It can disclose the
+  reviewed name to the configured resolver and does not obtain authoritative
+  TTLs or a CNAME chain.
 - `web-surface` directly contacts the concrete target. It validates global
-  resolution, pins transport to that address set, verifies the TLS peer, and
-  requests only `https://juice-shop.github.io/` with a ten-second timeout and
-  512 KiB response limit. Redirects may not leave that HTTPS origin.
+  resolution, pins transport to that address set, performs a separate verified
+  TLS probe, and starts one root retrieval at
+  `https://juice-shop.github.io/`. TLS may try at most 16 resolved addresses;
+  HTTP may make at most 11 requests across the root request and ten same-origin
+  redirects, with at most 176 pinned-address connection attempts. Both phases
+  use a ten-second timeout ceiling per blocking I/O operation, not an
+  end-to-end action deadline. Each response read is capped at 512 KiB plus a
+  one-byte overflow check; only a final body of at most 512 KiB is inventoried.
+  The system resolver call follows the host operating system's resolver policy
+  and has no Resurgam-enforced wall-clock timeout.
 
 The retained evidence contains resolved addresses, final URL,
 response status/size/body digest, selected bounded delivery/security headers,
@@ -68,7 +77,63 @@ HTTP body.
 
 :::note[Why explicit selection matters]
 For a domain seed, `auto` remains DNS-only. `web-surface` makes a direct target
-request, so select it explicitly only when that contact is within scope.
+contact, so select it explicitly only when DNS resolution, the separate TLS
+probe, and the HTTPS-root retrieval are within scope.
+:::
+
+## Certificate Transparency name surface
+
+```bash
+resurgam collect domain example.com \
+  --case example-public \
+  --collector certificate-transparency
+```
+
+The `certificate-transparency` collector reads the public crt.sh index. It
+never contacts the domain: it issues two bounded HTTPS GETs to `crt.sh`, one
+for the exact name and one for the `%.` subdomain wildcard, because a single
+crt.sh wildcard query requires a literal dot and therefore silently drops the
+apex. Both queries exclude expired certificates.
+
+Retained evidence is a merged canonical document that keeps each upstream
+response's own SHA-256 next to the merged view, plus one canonical row per log
+entry: entry ID, issuing CA ID and name, common name, sorted unique names,
+validity window, serial number, and entry timestamp. The graph gains an
+`x509-certificate` node per log entry, a `certificate-authority` node per
+issuer, and a `domain` node per recovered name, joined by `certifies`,
+`issued-by`, and — only for names that are proper subdomains of the seed —
+`has-subdomain`.
+
+The same log-entry ID can appear in both upstream responses. Names are unioned
+deterministically. Scalar fields are retained only when the responses agree;
+conflicts are withheld, issuer edges are suppressed when the CA identity is
+disputed, and coverage becomes partial with the conflicting fields named.
+Malformed or missing-ID rows likewise produce a persisted partial-coverage gap.
+So do non-string, invalid, or overlong SAN/common-name values and any configured
+entry/name cap: the gap records unique affected entry counts and the relevant
+limit instead of silently calling the recovered name surface complete.
+
+The collector emits **no findings**. A name in a certificate log is a lead.
+
+:::caution[Issuance is not existence]
+Certificate Transparency records that a certificate was *issued* and logged. It
+does not show that a name resolves, that a host answers, or that the name is
+still in use. The collector contacts the fixed crt.sh service for two queries;
+it does not resolve or contact the reviewed domain, and every coverage record
+says so. Certificates also routinely carry names for unrelated domains; those
+names become `domain` nodes with a `certifies` edge and deliberately no
+`has-subdomain` edge.
+:::
+
+The `x509-certificate` node carries `identity_basis: "crt.sh-log-entry-id"`.
+crt.sh's search API does not return the certificate's SHA-256, so the node is
+keyed on a third-party database identifier, not on the certificate bytes. That
+is stated in the data rather than implied away.
+
+:::note[Why explicit selection matters]
+For a domain seed, `auto` stays DNS-only. The Certificate Transparency
+collector contacts no target, but one query can add thousands of candidate
+names to a case graph, so that scope expansion is the analyst's choice.
 :::
 
 ## Public GitHub release metadata
@@ -121,13 +186,74 @@ and an OSV record into an automatic applicability verdict. That requires
 version resolution, provenance, applicability logic, and reachability evidence
 that are not implemented.
 
+## Advisories for a package identity or exact version
+
+The reverse direction starts from package evidence the analyser or an imported
+SBOM already produced. A versionless package asks OSV which advisories name the
+package:
+
+```bash
+resurgam collect package pkg:npm/next \
+  --case scratch-osv \
+  --collector osv-package
+```
+
+The query is a single bounded request to the
+[OSV query API](https://google.github.io/osv.dev/api/) and it is
+**versionless on purpose**. A `package` entity carries no version by design, so
+supplying one would invent specificity that the subject does not contain. Its
+relationships are `potentially-affects`, not `affects`.
+
+When the graph contains an exact `package-version` identity, query that exact
+version separately:
+
+```bash
+resurgam collect package-version pkg:npm/next@15.2.4 \
+  --case scratch-osv \
+  --collector osv-package
+```
+
+This sends the canonical versioned Package URL to OSV and records capability
+`vulnerability.osv-package-version-query` on the exact version subject. The
+supported Package URL types are npm, PyPI, Cargo, Go, Maven, RubyGems, and
+NuGet. Unsupported or malformed types are rejected before network contact.
+
+Everything this collector writes is scoped accordingly:
+
+- Findings are **`candidate`**, never `confirmed`. For a versionless query,
+  version applicability was not evaluated. For an exact query, OSV matched the
+  supplied version, but the query itself did not prove that version is present
+  in a reviewed artifact.
+- Both routes keep reachability and exploitability unknown and state that only
+  advisories indexed by OSV at retrieval time are represented.
+- Advisory identity, severity, and references are retained; affected ranges,
+  aliases, and database-specific detail are not. The coverage record says so and
+  names the `osv` collector as the way to get the full record for any
+  identifier.
+
+The `vulnerability` entities it creates are byte-identical to the ones the `osv`
+record collector produces for the same advisory, so collecting from either
+direction converges on one node instead of forking the graph.
+
+The collector is **not** part of `auto`. One artifact can carry hundreds of
+package or package-version entities, and each is a separate upstream query, so
+the scope is the analyst's choice — the same treatment Certificate
+Transparency gets. The investigation coordinator prefers exact-version steps
+when a package is linked to an exact package-version subject by `has-version`;
+mere coexistence of an unrelated version node does not suppress the broad
+route. It does not need both a broad package query and an exact query for the
+same linked lead.
+
 ## Collector map
 
 | Seed kind | Collector | Contact and retained evidence |
 | --- | --- | --- |
-| `domain` | `dns` | System-resolver current global A/AAAA answers; selected by `auto` |
-| `domain` | `web-surface` | Explicit request starting at one HTTPS root; selected headers/body digest; separate verified TLS leaf; root-HTML resource/origin inventory and narrow rule-based indications. Referenced resources are not fetched |
+| `domain` | `dns` | Current parseable system-resolver A/AAAA answers with a global-routability annotation; selected by `auto`; may disclose the reviewed name to the configured resolver |
+| `domain` | `web-surface` | Explicit DNS resolution, separate verified TLS probe, and one retrieval operation starting at the HTTPS root that may follow bounded same-origin redirects; selected headers/body digest; root-HTML resource/origin inventory and narrow rule-based indications. Referenced resources are not fetched |
+| `domain` | `certificate-transparency` | Two bounded crt.sh queries for the exact name and its `%.` subdomain wildcard, excluding expired certificates; log-entry, issuer, and recovered-name records. The target is never contacted and no name is resolved; issuance is not existence |
 | `cve`, `vulnerability` | `osv` | Fixed-purpose OSV API request for one published record, aliases, affected packages, references, and linked finding |
+| `package` | `osv-package` | One bounded, versionless OSV package query; `potentially-affects` relationships and one `candidate` finding per advisory. Opt-in, never in `auto`; version applicability, reachability, and exploitability are not evaluated |
+| `package-version` | `osv-package` | One bounded exact versioned-PURL query for a supported ecosystem; `affects` targets the exact version, but artifact presence, reachability, and exploitability remain unevaluated |
 | `repository`, `github-repository` | `github-releases` | Fixed-purpose GitHub API request for the first 100 public releases and asset records |
 
 Store unrelated investigations in separate cases. A shared case can hold
@@ -178,8 +304,8 @@ resurgam finding list --case juice-shop-public
 ```
 
 The implemented agent performs no collection, model call, or shell execution.
-It reviews the existing graph for evidence-backed domain-to-global-IP DNS
-edges and may add cited informational findings. These describe observed public
+It reviews the existing graph for recorded domain-to-global-IP DNS edges and
+may add cited informational findings. These describe observed public
 surface area, not vulnerability, exploitability, ownership, or permission to
 scan.
 
@@ -202,6 +328,13 @@ signals. Docker/OCI archives can yield bounded image/config/layer metadata;
 APK/AAB/IPA files can yield bounded mobile metadata and member evidence; and
 native code can route to isolated native analysis. The source URI records
 acquisition context; it is not a cryptographic publisher attestation.
+
+The implemented artifact-to-infrastructure bridge is narrower than that broad
+workflow: only supported native strings and decoded iOS ATS exception domains
+currently produce canonical public-looking leads. Known local/reserved forms
+are rejected, but the filter does not prove public delegation. Follow the
+[PE endpoint tutorial](/docs/artifact-analysis#tutorial-move-from-a-shipped-pe-endpoint-to-infrastructure)
+for the exact reviewed plan and approval flow.
 
 ## Not performed today
 

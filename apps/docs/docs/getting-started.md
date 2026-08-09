@@ -23,6 +23,10 @@ The [interactive replay page](/demo) includes this captured OSINT case. It
 makes no network requests from your browser. The steps below create the
 corresponding private local case.
 
+If you want to start from bytes containing an endpoint instead of a domain,
+use the self-contained
+[PE endpoint-to-infrastructure tutorial](/docs/artifact-analysis#tutorial-move-from-a-shipped-pe-endpoint-to-infrastructure).
+
 ## 1. Install Resurgam
 
 Resurgam requires Python 3.11 or newer. From the repository root:
@@ -58,20 +62,27 @@ resurgam collect domain juice-shop.github.io \
 
 This explicitly performs two operations:
 
-- `dns` asks the system resolver for current public A/AAAA answers.
-- `web-surface` rejects non-global resolution, verifies the TLS peer, and makes
-  one bounded request starting at `https://juice-shop.github.io/`. It retains
-  selected response metadata and a body digest, not the response body. It also
+- `dns` asks the system resolver for current A/AAAA answers. That lookup can
+  disclose the reviewed name to the machine's configured resolver.
+- `web-surface` independently resolves the name, rejects non-global answers,
+  performs a separate verified TLS probe, and performs one bounded retrieval
+  operation starting at `https://juice-shop.github.io/`. It retains selected
+  response metadata and a body digest, not the response body. It also
   inventories supported script/style/manifest/icon references, referenced
-  origins, generator markers and inline-script hashes from that returned root
+  origins, generator markers and inline-script hashes from the returned root
   document.
 
-The web request has a ten-second timeout, a 512 KiB response limit, and may
-redirect only within the same HTTPS origin. It does not fetch those referenced
-resources, crawl links or paths, run JavaScript, enumerate subdomains, scan
-ports, or access a private backend. The verified certificate is collected by a
-separate TLS probe and is explicitly not bound to the HTTP connection. This is
-direct target contact, so `web-surface` must be selected explicitly.
+The root retrieval may follow at most ten redirects within the same HTTPS
+origin, for at most 11 HTTP requests and 176 pinned-address connection
+attempts. The separate TLS probe may try at most 16 resolved addresses. TLS and
+HTTP use a ten-second timeout ceiling per blocking I/O operation rather than an
+end-to-end action deadline. Each response read is capped at 512 KiB plus a
+one-byte overflow check, and the final inventoried body may not exceed 512 KiB.
+The system resolver call has no Resurgam-enforced wall-clock timeout. It does
+not fetch referenced resources, crawl links or paths, run JavaScript,
+enumerate subdomains, scan ports, or access a private backend. The verified
+certificate is explicitly not bound to the HTTP connection. This is direct
+target contact, so `web-surface` must be selected explicitly.
 
 The reference capture completed at `2026-08-03T13:45:20Z` and observed:
 
@@ -235,7 +246,72 @@ loopback URL contains a temporary token; do not expose it through a proxy or
 tunnel. The public `/demo` page is a static replay and never receives your case
 database or artifacts.
 
-### Add a second timestamped capture
+## 7. Ask the coordinator what should happen next
+
+Stop the dashboard, then scope a network-free plan to the exact supplied
+archive. The target key is the artifact's content identity, not its filename:
+
+```bash
+TARGET="sha256:$DIGEST"
+
+resurgam investigate plan \
+  --case juice-shop-public \
+  --goal "Map the structure and declared components of the supplied release" \
+  --target-kind artifact \
+  --target-key "$TARGET" \
+  --allow-provider-kind analyzer \
+  --deny-network
+```
+
+This command does not analyse the archive. It reads the case graph and
+compatible coverage records, then emits an exact registry-bound call. Inspect
+the provider, tool/version/mode, offline risk class, approval requirement,
+fixed limits, execution fingerprint, and final plan digest. A planner may
+remove or reorder eligible steps, but it cannot substitute a target, command,
+tool profile, limits, scope, or network classification.
+
+The current coordinator executes collector calls only, so its artifact
+analyser step is intentionally deferred. Run the printed command explicitly:
+
+```bash
+resurgam artifact analyse "$DIGEST" --case juice-shop-public
+```
+
+The bounded ecosystem route finds the two supported `package.json` documents
+in the checksum-pinned archive: 2 declared packages, 180 dependency
+declarations, 40 scripts, and 5 technology signals (Angular, Express,
+TypeScript twice from separate manifests, and Vitest). It should also print
+`Ghidra: not selected` because this source archive is not a native binary.
+
+Re-run the same scoped report:
+
+```bash
+resurgam investigate report \
+  --case juice-shop-public \
+  --goal "Map the structure and declared components of the supplied release" \
+  --target-kind artifact \
+  --target-key "$TARGET" \
+  --allow-provider-kind analyzer \
+  --deny-network \
+  --output juice-shop-investigation.json
+
+resurgam dashboard --case juice-shop-public
+```
+
+The compatible static-analysis profile is now satisfied. The JSON file retains
+this exact scoped request. The local dashboard's **Investigation** view rebuilds
+the default bounded whole-case posture and shows completed work,
+blocked/unavailable/unsupported questions, ordered calls, and request/call/plan
+fingerprints. It remains read-only; there is no browser execution endpoint and
+it does not silently persist or execute the earlier CLI request.
+
+Those package records are declarations, not proof that the deployed service
+loaded them. This archive has no supported lockfile, so it does not produce
+exact package-version subjects. A whole-case plan can propose versionless OSV
+lead queries, whose findings remain candidates; it cannot upgrade those leads
+into version applicability, reachability, or exploitability.
+
+## 8. Add a second timestamped capture
 
 After enough time has passed for a fresh observation to be meaningful, and
 while the same direct contact remains authorised, stop the dashboard and run
@@ -296,22 +372,16 @@ resurgam finding list --case juice-shop-public
 ```
 
 This changes the reference finding count. It performs no new network activity
-and does not use a language model. To analyse the supplied source archive, run:
+and does not use a language model. The first artifact-driven infrastructure bridge
+currently consumes native-string graph records and iOS ATS declarations; it
+does not mine arbitrary JavaScript/TypeScript source archives. Resurgam
+therefore keeps the separately supplied `juice-shop.github.io` domain and this
+source archive distinct instead of inventing a deployment link. The controlled
+endpoint fixture in the
+[artifact-analysis tutorial](/docs/artifact-analysis#tutorial-move-from-a-shipped-pe-endpoint-to-infrastructure)
+demonstrates `artifact pivot-plan` and `artifact pivot-run` end to end.
 
-```bash
-resurgam artifact analyse "$DIGEST" --case juice-shop-public
-```
-
-That command adds an analysis entity, observation, immutable output, and tool
-receipts. The bounded ecosystem route finds the two supported `package.json`
-documents in the checksum-pinned archive: 2 declared packages, 180 dependency
-declarations, 40 scripts, and 5 technology signals (Angular, Express,
-TypeScript twice from separate manifests, and Vitest). It should also print
-`Ghidra: not selected` because this source archive is not a native binary.
-
-Those are manifest declarations, not proof that a deployed service loaded the
-packages. The archive has no supported lockfile, so this run does not recover
-locked dependency versions. Read [Artifact analysis](/docs/artifact-analysis)
-for the package graph and receipt model, [Technical OSINT](/docs/technical-osint)
-for the public-surface boundary, or the full
+Read [Artifact analysis](/docs/artifact-analysis) for the package and pivot
+graph model, [Technical OSINT](/docs/technical-osint) for the public-surface
+boundary, or the full
 [capability matrix](/docs/capabilities).

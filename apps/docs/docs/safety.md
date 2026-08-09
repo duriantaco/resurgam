@@ -47,16 +47,44 @@ trusted fixtures.
 
 ## Network boundary
 
-Current collection reaches only fixed-purpose DNS, OSV, and GitHub release
-sources plus an explicitly selected concrete-domain HTTPS root.
+Current collection reaches only fixed-purpose DNS, OSV, GitHub release, and
+opt-in crt.sh sources plus an explicitly selected concrete-domain HTTPS root.
 `web-surface` rejects wildcard/IP seeds and non-global resolved addresses, pins
 the HTTP transport to the validated public address set, verifies the TLS peer,
-allows redirects only within the same HTTPS origin, and uses a ten-second
-timeout and 512 KiB response limit. It retains selected bounded metadata and a
-body digest rather than the body. Supported resource references are inventoried
-from the root HTML but are not fetched. The certificate is collected through a
-separate verified probe and is not bound to the HTTP connection. This is direct
-target contact even though it is read-only and bounded.
+allows at most ten redirects within the same HTTPS origin, and makes at most 11
+HTTP requests and 176 pinned-address connection attempts. The separate TLS
+probe may try at most 16 resolved addresses. TLS and HTTP use a ten-second
+timeout ceiling per blocking I/O operation, not an end-to-end action deadline;
+the system resolver call has no Resurgam-enforced wall-clock timeout. Each
+response read is capped at 512 KiB plus a one-byte overflow check, and the final
+inventoried body may not exceed 512 KiB. It retains selected bounded metadata
+and a body digest rather than the body.
+Supported resource references are inventoried from the root HTML but are not
+fetched. The certificate is collected through a separate verified probe and is
+not bound to the HTTP connection. Both the standalone DNS collector and the
+web-surface resolution step can disclose the reviewed name to the configured
+resolver. This is direct target contact even though it is read-only and
+bounded.
+
+Artifact-derived DNS/HTTPS-root pivots are planned offline. Their approval
+digest binds the exact artifact, full exported graph, complete coverage
+snapshot, recovered candidate set, collector profile, contact scope, limits,
+and prior-action posture. Execution refuses a stale digest and commits only if
+both graph and coverage still match. Failed contacts are retained as bounded
+attempt records; an identical fixed-profile partial result is not silently
+retried forever. Atomicity covers case publication only: a rejected final
+commit cannot undo DNS, TLS, or HTTP contact that already occurred, and two
+concurrent local executors can both contact a target before a commit wins.
+
+The opt-in `certificate-transparency` collector does not resolve or contact the
+reviewed domain. It sends the name to the fixed crt.sh host in exactly two
+bounded queries: the apex and its `%.` subdomain wildcard. Each response is
+capped at 8 MiB and 2,000 rows per query before the two result sets are merged
+and deduplicated. Up to 256 names per retained entry and 4,096 domain entities
+are projected. This can still expand a case substantially, which is why it is
+outside `auto`. A logged certificate records issuance, not current DNS
+existence, host availability, ownership, or permission to make a follow-up
+request.
 
 There is no arbitrary crawler, port/network/device scanner, subdomain
 enumerator, or exploitation path. A public server or device is visible only

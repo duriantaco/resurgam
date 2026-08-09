@@ -57,6 +57,24 @@ The workflow pins every third-party action to a full commit SHA, grants the
 build job read-only repository access, and grants Pages/OIDC write permissions
 only to the deployment job.
 
+## Dependency audit policy
+
+`npm run audit` still fails on every new high or critical advisory. The only
+exception is the two named `image-size` 2.0.2 denial-of-service advisories
+inherited through Docusaurus's build-time MDX loader, for which npm currently
+reports no fix. The policy script resolves every transitive audit path back to
+those exact advisory URLs, verifies the reviewed version and no-fix state, and
+rejects ICNS, JPEG XL, or HEIF magic in all documentation input roots before
+allowing the exception. A new advisory, dependency version, direct runtime use,
+or changed fix state fails while the exception is active and requires this
+decision to be reviewed. A clean upstream resolution passes without applying
+the exception.
+
+The exception applies only to a source-controlled static-site build on an
+ephemeral CI worker. It is not permission to process uploaded or otherwise
+untrusted images, and it must be removed when Docusaurus ships a patched
+dependency path.
+
 ## Content rules
 
 - Keep the purpose statement short and current.
