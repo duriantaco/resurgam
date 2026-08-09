@@ -6,15 +6,23 @@ import base64
 import hashlib
 import hmac
 import re
+import shlex
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from resurgam._json import canonical_json, strict_json_loads
-from resurgam.intelligence import CaseStore
-
+from resurgam.intelligence import CaseStore, Subject
+from resurgam.intelligence.artifact_indicators import (
+    ArtifactIndicator,
+    ArtifactIndicatorLimits,
+    extract_artifact_indicators,
+)
+from resurgam.intelligence.investigation_operations import (
+    report_case_investigation,
+)
 
 DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 500
@@ -43,6 +51,49 @@ MAX_COMPARISON_RECORD_BYTES = 160 * 1024
 MAX_COMPARISON_OBSERVED_CHANGES = 1_000_000_000
 MAX_COMPARISON_RETAINED_CHANGES = 10_000
 MAX_COMPARISON_RETAINED_BYTES = 4 * 1024 * 1024
+MAX_ARTIFACT_INFRASTRUCTURE_LEADS = 16
+MAX_ARTIFACT_INFRASTRUCTURE_LINKS = 16
+MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_RECORDS = 4_096
+MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_PER_LEAD = 8
+MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_GAPS = 8
+MAX_INVESTIGATION_ANSWERED = 96
+MAX_INVESTIGATION_OPEN = 128
+MAX_INVESTIGATION_FAILED = 64
+MAX_INVESTIGATION_BLOCKED = 64
+MAX_INVESTIGATION_UNAVAILABLE = 64
+MAX_INVESTIGATION_UNSUPPORTED = 64
+MAX_INVESTIGATION_UNROUTED = 64
+MAX_INVESTIGATION_GAPS = 128
+MAX_INVESTIGATION_ACTIONS = 64
+MAX_INVESTIGATION_ENTITY_KINDS = 64
+MAX_INVESTIGATION_GAPS_PER_ITEM = 8
+
+_GRAPH_SNAPSHOT_COUNT_KEYS = (
+    "entities",
+    "relationships",
+    "observations",
+    "findings",
+    "entity_evidence_links",
+    "relationship_evidence_links",
+    "finding_entity_links",
+    "finding_evidence_links",
+)
+_COVERAGE_SNAPSHOT_COUNT_KEYS = (
+    "coverage",
+    "coverage_evidence_links",
+)
+_CLAIM_SNAPSHOT_COUNT_KEYS = (
+    "claims",
+    "claim_evidence_links",
+)
+
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_INFRASTRUCTURE_LINK_KINDS = frozenset(
+    {"ip", "web-service", "tls-certificate"}
+)
+_ARTIFACT_INFRASTRUCTURE_CAPABILITIES = frozenset(
+    {"dns.resolve-addresses", "web.https-root"}
+)
 
 # Subject dossiers deliberately expose only analyst-useful, non-secret fields.
 # Full values remain available in the authenticated local case export.
@@ -128,10 +179,15 @@ class PageRequest:
     cursor: str | None = None
 
     def __post_init__(self) -> None:
-        if isinstance(self.limit, bool) or not 1 <= self.limit <= MAX_PAGE_SIZE:
+        if type(self.limit) is not int or not 1 <= self.limit <= MAX_PAGE_SIZE:
             raise DashboardQueryError(
                 "invalid_limit",
                 f"limit must be between 1 and {MAX_PAGE_SIZE}",
+            )
+        if self.cursor is not None and not isinstance(self.cursor, str):
+            raise DashboardQueryError(
+                "invalid_cursor",
+                "cursor must be text",
             )
         if (
             self.cursor is not None
@@ -162,6 +218,22 @@ class DashboardRepository:
             "schema_version": "resurgam.dashboard.case.v1",
             "case": summary,
         }
+
+    def investigation(self) -> dict[str, object]:
+        """Return a bounded, read-only analyst projection of the case plan."""
+
+        with CaseStore.open(self.workspace, self.case_slug) as case:
+            with case.transaction():
+                summary = case.summary()
+                _ensure_snapshot_within_limit(
+                    summary,
+                    include_coverage=True,
+                )
+                report = report_case_investigation(
+                    case,
+                    max_steps=MAX_INVESTIGATION_ACTIONS,
+                )
+        return _project_investigation_report(report, case_slug=self.case_slug)
 
     def entities(
         self,
@@ -253,17 +325,30 @@ class DashboardRepository:
         )
 
     def artifacts(self, page: PageRequest) -> dict[str, object]:
+        snapshot = self._snapshot(include_artifact_coverage=True)
         records = [
-            record
-            for record in self._snapshot()["entities"]
-            if record["kind"] == "artifact"
+            record for record in snapshot["entities"] if record["kind"] == "artifact"
         ]
+        infrastructure_index = _build_infrastructure_index(snapshot)
+        coverage_index = _build_artifact_coverage_index(snapshot)
+        coverage_source_truncated = snapshot.get("coverage_truncated") is True
         return self._page(
             "artifacts",
             records,
             page,
             filters={},
-            project=_project_artifact,
+            project=lambda record: _project_artifact(
+                record,
+                infrastructure=_project_artifact_infrastructure(
+                    snapshot,
+                    record,
+                    case_slug=self.case_slug,
+                    workspace=self.workspace,
+                    infrastructure_index=infrastructure_index,
+                    coverage_index=coverage_index,
+                    coverage_source_truncated=coverage_source_truncated,
+                ),
+            ),
             schema="resurgam.dashboard.artifacts-page.v1",
         )
 
@@ -425,43 +510,33 @@ class DashboardRepository:
                 status=404,
             )
         with CaseStore.open(self.workspace, self.case_slug) as case:
-            summary = case.summary()
-            counts = summary["counts"]
-            total = sum(
-                int(counts[name])
-                for name in (
-                    "entities",
-                    "relationships",
-                    "observations",
-                    "findings",
+            with case.transaction():
+                summary = case.summary()
+                _ensure_snapshot_within_limit(
+                    summary,
+                    include_coverage=True,
+                    include_claims=True,
                 )
-            )
-            if total > MAX_SNAPSHOT_RECORDS:
-                raise DashboardQueryError(
-                    "case_too_large",
-                    "case exceeds the current bounded dashboard snapshot limit",
-                    status=413,
-                )
-            subject = case.subject_for_entity(entity_id)
-            if subject is None:
-                raise DashboardQueryError(
-                    "entity_not_found",
-                    "entity is not present in the selected case",
-                    status=404,
-                )
-            subject_counts = case.subject_knowledge_counts(subject.id)
-            if (
-                subject_counts["claims"] > MAX_DOSSIER_SOURCE_CLAIMS
-                or subject_counts["coverage"] > MAX_DOSSIER_SOURCE_COVERAGE
-            ):
-                raise DashboardQueryError(
-                    "subject_too_large",
-                    "subject exceeds the current bounded dossier limit",
-                    status=413,
-                )
-            claims = case.list_claims(subject_id=subject.id)
-            coverage = case.list_coverage(subject_id=subject.id)
-            graph = case.export_graph()
+                subject = case.subject_for_entity(entity_id)
+                if subject is None:
+                    raise DashboardQueryError(
+                        "entity_not_found",
+                        "entity is not present in the selected case",
+                        status=404,
+                    )
+                subject_counts = case.subject_knowledge_counts(subject.id)
+                if (
+                    subject_counts["claims"] > MAX_DOSSIER_SOURCE_CLAIMS
+                    or subject_counts["coverage"] > MAX_DOSSIER_SOURCE_COVERAGE
+                ):
+                    raise DashboardQueryError(
+                        "subject_too_large",
+                        "subject exceeds the current bounded dossier limit",
+                        status=413,
+                    )
+                claims = case.list_claims(subject_id=subject.id)
+                coverage = case.list_coverage(subject_id=subject.id)
+                graph = case.export_graph()
 
         entity_versions = [
             record
@@ -504,6 +579,9 @@ class DashboardRepository:
             reverse=True,
         )
         labels = sorted({str(record["label"]) for record in entity_versions})
+        latest_observed_at = None
+        if history:
+            latest_observed_at = str(history[0]["retrieved_at"])
         return {
             "schema_version": "resurgam.dashboard.subject-dossier.v1",
             "case_slug": self.case_slug,
@@ -515,9 +593,7 @@ class DashboardRepository:
                 "entity_ids": sorted(entity_ids)[:MAX_SUBJECT_SNAPSHOTS],
                 "snapshot_count": len(entity_ids),
             },
-            "latest_observed_at": (
-                str(history[0]["retrieved_at"]) if history else None
-            ),
+            "latest_observed_at": latest_observed_at,
             "claims": projected_claims[:MAX_DOSSIER_CLAIMS],
             "coverage": ordered_coverage[:MAX_DOSSIER_COVERAGE],
             "history": history[:MAX_DOSSIER_HISTORY],
@@ -537,27 +613,48 @@ class DashboardRepository:
             },
         }
 
-    def _snapshot(self) -> dict[str, list[dict[str, Any]]]:
+    def _snapshot(
+        self,
+        *,
+        include_artifact_coverage: bool = False,
+    ) -> dict[str, Any]:
         with CaseStore.open(self.workspace, self.case_slug) as case:
-            summary = case.summary()
-            counts = summary["counts"]
-            total = sum(
-                int(counts[name])
-                for name in ("entities", "relationships", "observations", "findings")
-            )
-            if total > MAX_SNAPSHOT_RECORDS:
-                raise DashboardQueryError(
-                    "case_too_large",
-                    "case exceeds the current bounded dashboard snapshot limit",
-                    status=413,
+            with case.transaction():
+                summary = case.summary()
+                counts = _ensure_snapshot_within_limit(
+                    summary,
+                    include_coverage=False,
                 )
-            graph = case.export_graph()
-        return {
+                graph = case.export_graph()
+                coverage: list[dict[str, Any]] = []
+                coverage_truncated = False
+                if include_artifact_coverage:
+                    coverage_total = _summary_record_count(
+                        counts,
+                        _COVERAGE_SNAPSHOT_COUNT_KEYS,
+                    )
+                    coverage_truncated = (
+                        coverage_total > MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_RECORDS
+                    )
+                    if not coverage_truncated:
+                        graph_total = _summary_record_count(
+                            counts,
+                            _GRAPH_SNAPSHOT_COUNT_KEYS,
+                        )
+                        if graph_total + coverage_total > MAX_SNAPSHOT_RECORDS:
+                            coverage_truncated = True
+                    if not coverage_truncated:
+                        coverage = [record.to_dict() for record in case.list_coverage()]
+        snapshot: dict[str, Any] = {
             "entities": list(graph["entities"]),
             "relationships": list(graph["relationships"]),
             "observations": list(graph["observations"]),
             "findings": list(graph["findings"]),
         }
+        if include_artifact_coverage:
+            snapshot["coverage"] = coverage
+            snapshot["coverage_truncated"] = coverage_truncated
+        return snapshot
 
     def _page(
         self,
@@ -650,6 +747,45 @@ class DashboardRepository:
         if not isinstance(last_id, str) or not last_id or len(last_id) > MAX_TEXT:
             raise DashboardQueryError("invalid_cursor", "cursor is invalid")
         return last_id
+
+
+def _ensure_snapshot_within_limit(
+    summary: Mapping[str, Any],
+    *,
+    include_coverage: bool,
+    include_claims: bool = False,
+) -> Mapping[str, Any]:
+    counts = summary.get("counts")
+    if not isinstance(counts, Mapping):
+        raise ValueError("case summary counts must be a mapping")
+    keys = _GRAPH_SNAPSHOT_COUNT_KEYS
+    if include_coverage:
+        keys += _COVERAGE_SNAPSHOT_COUNT_KEYS
+    if include_claims:
+        keys += _CLAIM_SNAPSHOT_COUNT_KEYS
+    total = _summary_record_count(counts, keys)
+    if total > MAX_SNAPSHOT_RECORDS:
+        raise DashboardQueryError(
+            "case_too_large",
+            "case exceeds the current bounded dashboard snapshot limit",
+            status=413,
+        )
+    return counts
+
+
+def _summary_record_count(
+    counts: Mapping[str, Any],
+    keys: Iterable[str],
+) -> int:
+    total = 0
+    for key in keys:
+        value = counts.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(
+                f"case summary count {key!r} must be a non-negative integer"
+            )
+        total += value
+    return total
 
 
 def _project_entity(record: dict[str, Any]) -> dict[str, object]:
@@ -807,7 +943,455 @@ def _timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _project_artifact(record: dict[str, Any]) -> dict[str, object]:
+InfrastructureIndex = tuple[
+    dict[str, dict[str, Any]],
+    dict[str, tuple[dict[str, Any], ...]],
+    dict[str, tuple[dict[str, Any], ...]],
+]
+ArtifactCoverageIndex = dict[str, tuple[dict[str, object], ...]]
+
+
+def _build_infrastructure_index(
+    snapshot: Mapping[str, Any],
+) -> InfrastructureIndex:
+    entities = {
+        str(record["id"]): record
+        for record in snapshot["entities"]
+        if isinstance(record.get("id"), str)
+    }
+    subject_entities: dict[str, list[dict[str, Any]]] = {}
+    for record in entities.values():
+        kind = record.get("kind")
+        key = record.get("key")
+        if not isinstance(kind, str) or not isinstance(key, str):
+            continue
+        try:
+            subject_id = Subject(kind, key).id
+        except (TypeError, ValueError):
+            continue
+        subject_entities.setdefault(subject_id, []).append(record)
+    outgoing: dict[str, list[dict[str, Any]]] = {}
+    for relationship in snapshot["relationships"]:
+        if relationship.get("predicate") not in {
+            "resolves-to",
+            "exposes",
+            "presents-certificate",
+        }:
+            continue
+        source_id = relationship.get("source_id")
+        if isinstance(source_id, str):
+            outgoing.setdefault(source_id, []).append(relationship)
+    return (
+        entities,
+        {
+            subject_id: tuple(
+                sorted(records, key=lambda item: str(item.get("id", "")))
+            )
+            for subject_id, records in subject_entities.items()
+        },
+        {
+            source_id: tuple(
+                sorted(
+                    relationships,
+                    key=lambda item: (
+                        str(item.get("predicate", "")),
+                        str(item.get("target_id", "")),
+                        str(item.get("id", "")),
+                    ),
+                )
+            )
+            for source_id, relationships in outgoing.items()
+        },
+    )
+
+
+def _build_artifact_coverage_index(
+    snapshot: Mapping[str, Any],
+) -> ArtifactCoverageIndex:
+    grouped: dict[str, list[dict[str, object]]] = {}
+    records = snapshot.get("coverage")
+    if not isinstance(records, list):
+        return {}
+    for value in records:
+        if not isinstance(value, Mapping):
+            continue
+        capability = value.get("capability")
+        subject_id = value.get("subject_id")
+        if (
+            capability not in _ARTIFACT_INFRASTRUCTURE_CAPABILITIES
+            or not isinstance(subject_id, str)
+        ):
+            continue
+        gaps = _text_list(
+            value.get("gaps"),
+            limit=MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_GAPS,
+            text_limit=512,
+        )
+        raw_gaps = value.get("gaps")
+        total_gaps = len(gaps)
+        if isinstance(raw_gaps, (list, tuple)):
+            total_gaps = len(raw_gaps)
+        evidence_ids = value.get("evidence_ids")
+        evidence_count = 0
+        if isinstance(evidence_ids, (list, tuple)):
+            evidence_count = len(evidence_ids)
+        grouped.setdefault(subject_id, []).append(
+            {
+                "id": _text(value.get("id"), 128),
+                "capability": str(capability),
+                "status": _text(value.get("status"), 64),
+                "started_at": _text(value.get("started_at"), 128),
+                "finished_at": _text(value.get("finished_at"), 128),
+                "evidence_count": evidence_count,
+                "gaps": gaps,
+                "gaps_omitted": max(0, total_gaps - len(gaps)),
+            }
+        )
+    return {
+        subject_id: tuple(
+            sorted(
+                coverage,
+                key=lambda item: (
+                    _timestamp(str(item["finished_at"])),
+                    str(item["id"]),
+                ),
+                reverse=True,
+            )
+        )
+        for subject_id, coverage in grouped.items()
+    }
+
+
+def _project_artifact_infrastructure(
+    snapshot: Mapping[str, Any],
+    artifact: dict[str, Any],
+    *,
+    case_slug: str,
+    workspace: Path,
+    infrastructure_index: InfrastructureIndex,
+    coverage_index: ArtifactCoverageIndex,
+    coverage_source_truncated: bool,
+) -> dict[str, object]:
+    properties = _mapping(artifact.get("properties"))
+    digest = properties.get("sha256")
+    artifact_id = artifact.get("id")
+    if (
+        not isinstance(digest, str)
+        or _SHA256.fullmatch(digest) is None
+        or not isinstance(artifact_id, str)
+    ):
+        return {
+            "leads": [],
+            "omitted": 0,
+            "truncated": False,
+            "source_state": "unsupported",
+            "gaps": [
+                "Infrastructure extraction was not run because the artifact has no valid SHA-256 digest."
+            ],
+            "planned_command": None,
+        }
+
+    result = extract_artifact_indicators(
+        snapshot,
+        artifact_id,
+        limits=ArtifactIndicatorLimits(
+            max_candidates=MAX_ARTIFACT_INFRASTRUCTURE_LEADS
+        ),
+    )
+    candidates = result.candidates[:MAX_ARTIFACT_INFRASTRUCTURE_LEADS]
+    omitted_by_extractor = result.counts.get("candidates_omitted", 0)
+    if not isinstance(omitted_by_extractor, int) or isinstance(
+        omitted_by_extractor, bool
+    ):
+        omitted_by_extractor = 0
+    known_candidates = len(result.candidates) + max(0, omitted_by_extractor)
+    source_state = _artifact_infrastructure_source_state(
+        snapshot,
+        artifact_id=artifact_id,
+        counts=result.counts,
+    )
+    suggested_command = None
+    if candidates:
+        suggested_command = shlex.join(
+            (
+                "resurgam",
+                "artifact",
+                "pivot-plan",
+                f"sha256:{digest}",
+                "--case",
+                case_slug,
+                "--collector",
+                "dns",
+                "--workspace",
+                str(workspace),
+            )
+        )
+    leads = [
+        _project_infrastructure_lead(
+            candidate,
+            infrastructure_index=infrastructure_index,
+            coverage_index=coverage_index,
+            coverage_source_truncated=coverage_source_truncated,
+        )
+        for candidate in candidates
+    ]
+    gaps = _artifact_infrastructure_gaps(
+        result.counts,
+        extraction_truncated=result.truncated,
+        coverage_source_truncated=coverage_source_truncated,
+    )
+    return {
+        "leads": leads,
+        "omitted": max(0, known_candidates - len(leads)),
+        "truncated": result.truncated or coverage_source_truncated,
+        "source_state": source_state,
+        "gaps": gaps,
+        "planned_command": suggested_command,
+    }
+
+
+def _artifact_infrastructure_source_state(
+    snapshot: Mapping[str, Any],
+    *,
+    artifact_id: str,
+    counts: Mapping[str, int],
+) -> str:
+    supported_sources = 0
+    for key in ("native_string_sources", "mobile_analysis_sources"):
+        count = counts.get(key, 0)
+        if isinstance(count, int) and not isinstance(count, bool):
+            supported_sources += max(0, count)
+    if supported_sources > 0:
+        return "available"
+    relationships = snapshot.get("relationships")
+    if not isinstance(relationships, list):
+        return "not-analyzed"
+    has_analysis_or_source = any(
+        isinstance(record, Mapping)
+        and record.get("source_id") == artifact_id
+        and record.get("predicate") in {"analysed-by", "contains-native-string"}
+        for record in relationships
+    )
+    if has_analysis_or_source:
+        return "unsupported"
+    return "not-analyzed"
+
+
+def _artifact_infrastructure_gaps(
+    counts: Mapping[str, int],
+    *,
+    extraction_truncated: bool,
+    coverage_source_truncated: bool,
+) -> list[str]:
+    gaps: list[str] = []
+    if extraction_truncated:
+        detail: list[str] = []
+        for key, label in (
+            ("sources_omitted", "sources"),
+            ("values_omitted", "source values"),
+            ("candidates_omitted", "candidate occurrences"),
+        ):
+            count = counts.get(key, 0)
+            if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+                detail.append(f"{count} {label}")
+        suffix = ""
+        if detail:
+            suffix = f" ({', '.join(detail)})"
+        gaps.append(
+            "Indicator extraction reached a configured bound or encountered a "
+            f"truncated source; additional leads may exist{suffix}."
+        )
+    if coverage_source_truncated:
+        gaps.append(
+            "Domain collection coverage was not loaded because the case exceeds "
+            f"the {MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_RECORDS}-record dashboard bound."
+        )
+    return gaps
+
+
+def _project_infrastructure_lead(
+    candidate: ArtifactIndicator,
+    *,
+    infrastructure_index: InfrastructureIndex,
+    coverage_index: ArtifactCoverageIndex,
+    coverage_source_truncated: bool,
+) -> dict[str, object]:
+    links, links_omitted = _linked_infrastructure(candidate, infrastructure_index)
+    hostname = _indicator_hostname(candidate)
+    coverage_records: tuple[dict[str, object], ...] = ()
+    if hostname is not None:
+        coverage_records = coverage_index.get(Subject("domain", hostname).id, ())
+    selected_coverage = coverage_records[
+        :MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_PER_LEAD
+    ]
+    coverage_omitted = max(0, len(coverage_records) - len(selected_coverage))
+    if coverage_source_truncated:
+        collection_state = "unknown"
+    elif coverage_records:
+        collection_state = "recorded"
+    else:
+        collection_state = "not-recorded"
+    collection_gaps: list[str] = []
+    if coverage_source_truncated:
+        collection_gaps.append(
+            "Collection history is unknown because the case-wide coverage projection was bounded."
+        )
+    if coverage_omitted:
+        omission_suffix = "s were"
+        if coverage_omitted == 1:
+            omission_suffix = " was"
+        collection_gaps.append(
+            f"{coverage_omitted} older coverage record"
+            f"{omission_suffix} omitted."
+        )
+    return {
+        "id": _text(candidate.id, 128),
+        "kind": candidate.kind,
+        "value": _safe_indicator_value(candidate),
+        "status": candidate.status,
+        "source": {
+            "label": _indicator_source_label(candidate.source_type),
+            "location": _text(candidate.source_location, 1_024),
+        },
+        "uncertainty": _indicator_uncertainty(
+            candidate,
+            collection_state=collection_state,
+            linked=bool(links),
+        ),
+        "collection": {
+            "state": collection_state,
+            "records": list(selected_coverage),
+            "records_omitted": coverage_omitted,
+            "truncated": coverage_source_truncated or coverage_omitted > 0,
+            "gaps": collection_gaps,
+        },
+        "links": links,
+        "links_omitted": links_omitted,
+    }
+
+
+def _linked_infrastructure(
+    candidate: ArtifactIndicator,
+    infrastructure_index: InfrastructureIndex,
+) -> tuple[list[dict[str, str]], int]:
+    entities, subject_entities, outgoing = infrastructure_index
+    hostname = _indicator_hostname(candidate)
+    if hostname is None:
+        return [], 0
+    domain_variants = tuple(
+        record
+        for record in subject_entities.get(Subject("domain", hostname).id, ())
+        if record.get("kind") == "domain" and record.get("key") == hostname
+    )
+    if not domain_variants:
+        return [], 0
+
+    linked: dict[tuple[str, str], dict[str, str]] = {}
+
+    def include(record: dict[str, Any], *, predicate: str) -> None:
+        kind = record.get("kind")
+        identifier = record.get("id")
+        if kind not in _INFRASTRUCTURE_LINK_KINDS or not isinstance(identifier, str):
+            return
+        linked[(predicate, identifier)] = {
+            "id": _text(identifier, 128),
+            "kind": str(kind),
+            "label": _text(record.get("label"), 512),
+            "predicate": predicate,
+        }
+
+    services: dict[str, dict[str, Any]] = {}
+    for domain in domain_variants:
+        domain_id = str(domain.get("id", ""))
+        for relationship in outgoing.get(domain_id, ()):
+            predicate = relationship.get("predicate")
+            target = entities.get(str(relationship.get("target_id", "")))
+            if target is None:
+                continue
+            if predicate == "resolves-to" and target.get("kind") == "ip":
+                include(target, predicate="resolves-to")
+            elif predicate == "exposes" and target.get("kind") == "web-service":
+                include(target, predicate="exposes")
+                services[str(target.get("id", ""))] = target
+
+    for service in sorted(services.values(), key=lambda item: str(item.get("id", ""))):
+        for relationship in outgoing.get(str(service["id"]), ()):
+            if relationship.get("predicate") != "presents-certificate":
+                continue
+            target = entities.get(str(relationship.get("target_id", "")))
+            if target is not None and target.get("kind") == "tls-certificate":
+                include(target, predicate="presents-certificate")
+
+    ordered = sorted(
+        linked.values(),
+        key=lambda item: (
+            item["predicate"],
+            item["kind"],
+            item["label"],
+            item["id"],
+        ),
+    )
+    selected = ordered[:MAX_ARTIFACT_INFRASTRUCTURE_LINKS]
+    return selected, max(0, len(ordered) - len(selected))
+
+
+def _indicator_hostname(candidate: ArtifactIndicator) -> str | None:
+    if candidate.kind == "domain":
+        return candidate.key
+    try:
+        return urlsplit(candidate.key).hostname
+    except ValueError:
+        return None
+
+
+def _safe_indicator_value(candidate: ArtifactIndicator) -> str:
+    if candidate.kind == "url":
+        return _safe_source_uri(candidate.key)
+    return _text(candidate.key, 1_024)
+
+
+def _indicator_source_label(source_type: str) -> str:
+    return {
+        "mobile-ats-exception-domain": "Mobile ATS exception domain",
+        "native-string-ghidra": "Ghidra string",
+        "native-string-static": "Static string",
+    }.get(source_type, "Artifact-derived reference")
+
+
+def _indicator_uncertainty(
+    candidate: ArtifactIndicator,
+    *,
+    collection_state: str,
+    linked: bool,
+) -> str:
+    if collection_state == "recorded":
+        return (
+            "Coverage records describe the declared collection scope and outcome; "
+            "they do not prove that this artifact contacted the endpoint."
+        )
+    if collection_state == "unknown":
+        return (
+            "Collection history was not fully projected, so the endpoint's collection "
+            "state is unknown; the reference still does not prove runtime use."
+        )
+    if linked:
+        return (
+            "Related graph records exist, but no matching domain collection coverage is "
+            "recorded; the reference still does not prove runtime use."
+        )
+    if candidate.source_type == "mobile-ats-exception-domain":
+        return (
+            "The declaration permits a connection but does not prove that the "
+            "application used it."
+        )
+    return "The reference may be dead code, test data, or an inactive endpoint."
+
+
+def _project_artifact(
+    record: dict[str, Any],
+    *,
+    infrastructure: Mapping[str, object],
+) -> dict[str, object]:
     properties = _mapping(record.get("properties"))
     return {
         **_project_entity(record),
@@ -815,6 +1399,7 @@ def _project_artifact(record: dict[str, Any]) -> dict[str, object]:
         "format": _optional_text(properties.get("format"), 128),
         "architecture": _optional_text(properties.get("architecture"), 128),
         "size": _nonnegative_integer(properties.get("size")),
+        "infrastructure": dict(infrastructure),
     }
 
 
@@ -1166,11 +1751,7 @@ def _project_ecosystem(value: object) -> dict[str, object] | None:
                 "purl": _text(item.get("purl"), 1_024),
                 "version": _optional_text(item.get("version"), 512),
                 "requires_runtime": _optional_text(item.get("requires_runtime"), 1_024),
-                "private": (
-                    item.get("private")
-                    if isinstance(item.get("private"), bool)
-                    else None
-                ),
+                "private": _boolean_or_none(item.get("private")),
             }
             for item in _mapping_items(record.get("packages"))[:8]
         ],
@@ -1414,6 +1995,383 @@ def _project_finding(record: dict[str, Any]) -> dict[str, object]:
     }
 
 
+def _project_investigation_report(
+    value: object,
+    *,
+    case_slug: str,
+) -> dict[str, object]:
+    """Reduce the full investigation report to a stable browser-safe view.
+
+    The investigation report is deliberately richer than the dashboard needs.
+    This projection keeps analyst decisions visible while bounding every
+    collection and text field independently of the case size.  It also treats
+    future report fields as optional so the read-only dashboard does not become
+    an execution-time dependency of the planner schema.
+    """
+
+    report = _mapping(value)
+    known = _mapping(report.get("known"))
+    unknown = _mapping(report.get("unknown"))
+    actions = _mapping(report.get("next_actions"))
+    request = _mapping(actions.get("request"))
+    provenance = _mapping(report.get("provenance"))
+
+    answered_source: list[dict[str, object]] = []
+    for subject in _mapping_items(known.get("subjects")):
+        for capability in _mapping_items(subject.get("complete_capabilities")):
+            answered_source.append(
+                {
+                    "subject_id": _investigation_text(subject.get("subject_id"), 96),
+                    "subject_kind": _investigation_text(subject.get("subject_kind"), 48),
+                    "subject_key": _investigation_text(subject.get("subject_key"), 192),
+                    "capability": _investigation_text(capability.get("capability"), 96),
+                    "coverage_ids": _investigation_text_list(
+                        capability.get("coverage_ids"),
+                        limit=4,
+                        text_limit=96,
+                    ),
+                }
+            )
+
+    open_source = _mapping_items(unknown.get("open_capabilities"))
+    failed_source = [item for item in open_source if item.get("status") == "failed"]
+    pending_source = [item for item in open_source if item.get("status") != "failed"]
+    unavailable_source = _mapping_items(unknown.get("unavailable_capabilities"))
+    blocked_source = _mapping_items(unknown.get("blocked_capabilities"))
+    unsupported_source = _mapping_items(unknown.get("unsupported_capabilities"))
+    unrouted_source = _mapping_items(unknown.get("unrouted_kinds"))
+    gaps_source = _mapping_items(unknown.get("recorded_gaps"))
+    steps_source = _mapping_items(actions.get("steps"))
+
+    answered = answered_source[:MAX_INVESTIGATION_ANSWERED]
+    pending = [
+        _project_investigation_capability(item)
+        for item in pending_source[:MAX_INVESTIGATION_OPEN]
+    ]
+    failed = [
+        _project_investigation_capability(item)
+        for item in failed_source[:MAX_INVESTIGATION_FAILED]
+    ]
+    unavailable = [
+        {
+            **_project_investigation_capability(item),
+            "note": _optional_investigation_text(item.get("note"), 192),
+        }
+        for item in unavailable_source[:MAX_INVESTIGATION_UNAVAILABLE]
+    ]
+    blocked = [
+        {
+            **_project_investigation_capability(item),
+            "note": _optional_investigation_text(item.get("note"), 192),
+        }
+        for item in blocked_source[:MAX_INVESTIGATION_BLOCKED]
+    ]
+    unsupported = [
+        _project_investigation_capability(item)
+        for item in unsupported_source[:MAX_INVESTIGATION_UNSUPPORTED]
+    ]
+    unrouted = [
+        {
+            "kind": _investigation_text(item.get("kind"), 48),
+            "entity_count": _nonnegative_integer(item.get("entity_count")) or 0,
+            "subject_count": _nonnegative_integer(item.get("subject_count")) or 0,
+            "note": _optional_investigation_text(item.get("note"), 192),
+        }
+        for item in unrouted_source[:MAX_INVESTIGATION_UNROUTED]
+    ]
+    gaps = [
+        {
+            "subject_id": _investigation_text(item.get("subject_id"), 96),
+            "capability": _investigation_text(item.get("capability"), 96),
+            "status": _investigation_text(item.get("status"), 32),
+            "coverage_ids": _investigation_text_list(
+                item.get("coverage_ids"),
+                limit=4,
+                text_limit=96,
+            ),
+            "gap": _investigation_text(item.get("gap"), 320),
+        }
+        for item in gaps_source[:MAX_INVESTIGATION_GAPS]
+    ]
+    next_steps = [
+        {
+            "ordinal": index + 1,
+            **_project_investigation_capability(item),
+            "reason": _investigation_text(item.get("reason"), 32),
+            "tool_name": _investigation_text(item.get("tool_name"), 96),
+            "tool_version": _investigation_text(item.get("tool_version"), 64),
+            "mode": _investigation_text(item.get("mode"), 64),
+            "risk_class": _optional_investigation_text(
+                item.get("risk_class"), 64
+            ),
+            "approval_required": item.get("approval_required") is True,
+            "execution_sha256": _optional_investigation_text(
+                item.get("execution_sha256"), 64
+            ),
+            "limits": _investigation_json(item.get("limits"), 2_048),
+            "scope": _investigation_json(item.get("scope"), 2_048),
+        }
+        for index, item in enumerate(steps_source[:MAX_INVESTIGATION_ACTIONS])
+    ]
+
+    known_counts = _mapping(known.get("counts"))
+    entity_counts_source = _mapping(known.get("entity_counts"))
+    entity_counts: dict[str, int] = {}
+    for kind, value in sorted(
+        (
+            (kind, value)
+            for kind, value in entity_counts_source.items()
+            if isinstance(kind, str)
+        ),
+        key=lambda item: item[0],
+    ):
+        count = _nonnegative_integer(value)
+        if count is not None:
+            entity_counts[_investigation_text(kind, 48)] = count
+        if len(entity_counts) == MAX_INVESTIGATION_ENTITY_KINDS:
+            break
+    counts = {
+        "routed_subjects": _nonnegative_integer(known_counts.get("subjects"))
+        or 0,
+        "fully_covered_subjects": _nonnegative_integer(
+            known_counts.get("subjects_fully_covered")
+        )
+        or 0,
+        "coverage_records": _nonnegative_integer(
+            known_counts.get("coverage_records")
+        )
+        or 0,
+        "answered_capabilities": len(answered_source),
+        "open_capabilities": len(pending_source),
+        "failed_capabilities": len(failed_source),
+        "unavailable_capabilities": len(unavailable_source),
+        "blocked_capabilities": len(blocked_source),
+        "unsupported_capabilities": len(unsupported_source),
+        "unrouted_kinds": len(unrouted_source),
+        "recorded_gaps": len(gaps_source),
+        "next_actions": len(steps_source),
+    }
+    target_scope = "case"
+    if request.get("target_subject_id"):
+        target_scope = "subject"
+
+    return {
+        "schema_version": "resurgam.dashboard.investigation.v1",
+        "case_slug": case_slug,
+        "target": {
+            "scope": target_scope,
+            "label": (
+                _optional_investigation_text(request.get("target_key"), 192)
+                or case_slug
+            ),
+            "subject_id": _optional_investigation_text(
+                request.get("target_subject_id"), 96
+            ),
+            "subject_kind": _optional_investigation_text(
+                request.get("target_kind"), 48
+            ),
+            "subject_key": _optional_investigation_text(
+                request.get("target_key"), 192
+            ),
+            "entity_counts": entity_counts,
+            "entity_kinds_omitted": max(
+                0,
+                len(entity_counts_source) - len(entity_counts),
+            ),
+        },
+        "summary": counts,
+        "goal": (
+            _optional_investigation_text(request.get("goal"), 512)
+            or "Improve declared capability coverage for the selected case scope."
+        ),
+        "policy": {
+            "network_policy": (
+                _optional_investigation_text(request.get("network_policy"), 32)
+                or "propose"
+            ),
+            "allow_active": request.get("allow_active") is True,
+            "max_steps": _nonnegative_integer(request.get("max_steps")) or 0,
+            "max_network_steps": (
+                _nonnegative_integer(request.get("max_network_steps")) or 0
+            ),
+            "allowed_capabilities": _investigation_text_list(
+                request.get("allowed_capabilities"), limit=32, text_limit=96
+            ),
+            "allowed_providers": _investigation_text_list(
+                request.get("allowed_providers"), limit=32, text_limit=96
+            ),
+            "allowed_provider_kinds": _investigation_text_list(
+                request.get("allowed_provider_kinds"), limit=8, text_limit=32
+            ),
+            "allowed_risk_classes": _investigation_text_list(
+                request.get("allowed_risk_classes"), limit=16, text_limit=64
+            ),
+        },
+        "questions": {
+            "answered": answered,
+            "open": pending,
+            "failed": failed,
+            "unavailable": unavailable,
+            "blocked": blocked,
+            "unsupported": unsupported,
+            "unrouted": unrouted,
+            "recorded_gaps": gaps,
+        },
+        "next_actions": {
+            "planner": _optional_investigation_text(actions.get("planner"), 96),
+            "planner_version": _optional_investigation_text(
+                actions.get("planner_version"),
+                64,
+            ),
+            "request_digest": _optional_investigation_text(
+                actions.get("request_digest"), 64
+            ),
+            "omitted_by_policy": (
+                _nonnegative_integer(actions.get("omitted_by_policy")) or 0
+            ),
+            "omitted_by_planner": (
+                _nonnegative_integer(actions.get("omitted_by_planner")) or 0
+            ),
+            "omitted_by_budget": (
+                _nonnegative_integer(actions.get("omitted_by_budget")) or 0
+            ),
+            "steps": next_steps,
+        },
+        "provenance": {
+            "graph_sha256": _optional_investigation_text(
+                provenance.get("graph_sha256"), 64
+            ),
+            "ledger_digest": _optional_investigation_text(
+                provenance.get("ledger_digest"), 64
+            ),
+            "coverage_sha256": _optional_investigation_text(
+                provenance.get("coverage_sha256"), 64
+            ),
+            "plan_digest": _optional_investigation_text(
+                provenance.get("plan_digest"), 64
+            ),
+        },
+        "truncated": {
+            "answered": len(answered_source) > len(answered),
+            "open": len(pending_source) > len(pending),
+            "failed": len(failed_source) > len(failed),
+            "unavailable": len(unavailable_source) > len(unavailable),
+            "blocked": len(blocked_source) > len(blocked),
+            "unsupported": len(unsupported_source) > len(unsupported),
+            "unrouted": len(unrouted_source) > len(unrouted),
+            "recorded_gaps": len(gaps_source) > len(gaps),
+            "next_actions": (
+                actions.get("truncated") is True
+                or len(steps_source) > len(next_steps)
+            ),
+            "entity_kinds": len(entity_counts_source) > len(entity_counts),
+        },
+    }
+
+
+def _project_investigation_capability(record: dict[str, Any]) -> dict[str, object]:
+    provider_kind = _investigation_text(record.get("provider_kind"), 32)
+    if provider_kind not in {"collector", "analyzer"}:
+        provider_kind = "unknown"
+    status = _investigation_text(record.get("status"), 32)
+    if status not in {"absent", "complete", "failed", "not-applicable", "partial", "unavailable"}:
+        status = _investigation_text(record.get("reason"), 32)
+    if status not in {
+        "absent",
+        "complete",
+        "failed",
+        "not-applicable",
+        "partial",
+        "unavailable",
+    }:
+        status = "unknown"
+    return {
+        "subject_id": _investigation_text(record.get("subject_id"), 96),
+        "subject_kind": _investigation_text(record.get("subject_kind"), 48),
+        "subject_key": _investigation_text(record.get("subject_key"), 192),
+        "capability": _investigation_text(record.get("capability"), 96),
+        "status": status,
+        "provider": _investigation_text(record.get("provider"), 96),
+        "provider_kind": provider_kind,
+        "network_required": record.get("network_required") is True,
+        "disposition": _optional_investigation_text(
+            record.get("disposition"), 32
+        ),
+        "retry_policy": _optional_investigation_text(
+            record.get("retry_policy"), 32
+        ),
+        "attempts": _nonnegative_integer(record.get("attempts")) or 0,
+        "definition_sha256": _optional_investigation_text(
+            record.get("definition_sha256"), 64
+        ),
+        "blocked_reason": _optional_investigation_text(
+            record.get("blocked_reason"), 320
+        ),
+        "last_finished_at": _optional_investigation_text(
+            record.get("last_finished_at"), 128
+        ),
+        "temporal_basis": _optional_investigation_text(
+            record.get("temporal_basis"), 32
+        ),
+        "command": _optional_investigation_text(record.get("command"), 320),
+        "coverage_ids": _investigation_text_list(
+            record.get("coverage_ids"),
+            limit=4,
+            text_limit=96,
+        ),
+        "gaps": _investigation_text_list(
+            record.get("gaps"),
+            limit=min(MAX_INVESTIGATION_GAPS_PER_ITEM, 4),
+            text_limit=192,
+        ),
+    }
+
+
+def _investigation_json(value: object, maximum_bytes: int) -> str | None:
+    """Render bounded canonical call metadata for the read-only UI."""
+
+    if not isinstance(value, (Mapping, list, tuple)):
+        return None
+    try:
+        rendered = canonical_json(value)
+    except (TypeError, ValueError):
+        return None
+    return _optional_investigation_text(rendered, maximum_bytes)
+
+
+def _investigation_text(value: object, maximum_bytes: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    characters: list[str] = []
+    for character in value:
+        if ord(character) >= 0x20 and not "\ud800" <= character <= "\udfff":
+            characters.append(character)
+        else:
+            characters.append(" ")
+    normalized = "".join(characters)
+    return normalized.encode("utf-8")[:maximum_bytes].decode("utf-8", errors="ignore")
+
+
+def _optional_investigation_text(value: object, maximum_bytes: int) -> str | None:
+    rendered = _investigation_text(value, maximum_bytes)
+    return rendered or None
+
+
+def _investigation_text_list(
+    value: object,
+    *,
+    limit: int,
+    text_limit: int,
+) -> list[str]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [
+        rendered
+        for item in value[:limit]
+        if (rendered := _investigation_text(item, text_limit))
+    ]
+
+
 def _project_tool_run(
     analysis: dict[str, Any], run: dict[str, Any], index: int
 ) -> dict[str, object]:
@@ -1501,17 +2459,23 @@ def _aggregate_status(statuses: list[str]) -> str:
 
 
 def _mapping(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+    if not isinstance(value, Mapping):
+        return {}
+    return dict(value)
 
 
 def _mapping_items(value: object) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
+    if isinstance(value, (str, bytes, bytearray)):
         return []
-    return [dict(item) for item in value if isinstance(item, dict)]
+    if not isinstance(value, Sequence):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
 
 
 def _text(value: object, limit: int = MAX_TEXT) -> str:
-    return value[:limit] if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    return value[:limit]
 
 
 def _optional_text(value: object, limit: int = MAX_TEXT) -> str | None:
@@ -1537,6 +2501,12 @@ def _nonnegative_integer(value: object) -> int | None:
     return None
 
 
+def _boolean_or_none(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    return None
+
+
 def _bounded_nonnegative_integer(value: object, maximum: int) -> int | None:
     integer = _nonnegative_integer(value)
     if integer is None or integer > maximum:
@@ -1545,7 +2515,9 @@ def _bounded_nonnegative_integer(value: object, maximum: int) -> int | None:
 
 
 def _integer_or_none(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _safe_source_uri(value: object) -> str:
@@ -1566,7 +2538,9 @@ def _safe_source_uri(value: object) -> str:
         parsed_port = parsed.port
     except ValueError:
         return "[redacted source]"
-    port = f":{parsed_port}" if parsed_port is not None else ""
+    port = ""
+    if parsed_port is not None:
+        port = f":{parsed_port}"
     return urlunsplit((parsed.scheme, f"{hostname}{port}", parsed.path[:1_024], "", ""))
 
 
