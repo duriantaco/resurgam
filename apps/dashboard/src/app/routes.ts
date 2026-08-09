@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export const VIEW_KEYS = [
   "overview",
+  "investigation",
   "comparisons",
   "graph",
   "artifacts",
@@ -22,7 +23,13 @@ export function parseView(search: string): ViewKey {
 
 export function resolveCaseSlug(search: string): string | null {
   const slug = new URLSearchParams(search).get("case");
-  return slug !== null && /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/u.test(slug) ? slug : null;
+  if (slug === null) {
+    return null;
+  }
+  if (/^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/u.test(slug)) {
+    return slug;
+  }
+  return null;
 }
 
 export function viewHref(view: ViewKey): string {

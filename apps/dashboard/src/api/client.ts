@@ -16,6 +16,7 @@ import type {
   GhidraString,
   GraphQuery,
   GraphResponse,
+  InvestigationResponse,
   ObservationQuery,
   ObservationRecord,
   OffsetPageQuery,
@@ -41,6 +42,7 @@ export class ApiError extends Error {
 
 export interface ApiClient {
   getCase(signal?: AbortSignal): Promise<CaseResponse>;
+  getInvestigation(signal?: AbortSignal): Promise<InvestigationResponse>;
   getGraph(query?: GraphQuery, signal?: AbortSignal): Promise<GraphResponse>;
   getComparisons(query?: PageQuery, signal?: AbortSignal): Promise<PageEnvelope<ComparisonRecord>>;
   getSubjectDossier(entityId: string, signal?: AbortSignal): Promise<SubjectDossierResponse>;
@@ -113,19 +115,23 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
     }
     const queryString = parameters.toString();
-    const response = await requestFetch(
-      `${baseUrl}${path}${queryString ? `?${queryString}` : ""}`,
-      {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${options.token}`,
-        },
-        credentials: "same-origin",
-        cache: "no-store",
-        ...(signal === undefined ? {} : { signal }),
+    let querySuffix = "";
+    if (queryString !== "") {
+      querySuffix = `?${queryString}`;
+    }
+    const requestOptions: RequestInit = {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${options.token}`,
       },
-    );
+      credentials: "same-origin",
+      cache: "no-store",
+    };
+    if (signal !== undefined) {
+      requestOptions.signal = signal;
+    }
+    const response = await requestFetch(`${baseUrl}${path}${querySuffix}`, requestOptions);
 
     if (!response.ok) {
       let body: ApiErrorBody | undefined;
@@ -148,6 +154,8 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 
   return {
     getCase: (signal) => request<CaseResponse>(casePath, {}, signal),
+    getInvestigation: (signal) =>
+      request<InvestigationResponse>(`${casePath}/investigation`, {}, signal),
     getGraph: (query = {}, signal) => request<GraphResponse>(`${casePath}/graph`, query, signal),
     getComparisons: (query = {}, signal) =>
       request<PageEnvelope<ComparisonRecord>>(`${casePath}/comparisons`, query, signal),
