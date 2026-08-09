@@ -12,7 +12,7 @@ from resurgam.intelligence import CaseStore, Finding
 def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = subparsers.add_parser(
         "finding",
-        help="Inspect evidence-backed case findings.",
+        help="Inspect cited case findings.",
     )
     commands = parser.add_subparsers(dest="finding_command", required=True)
     list_parser = commands.add_parser("list", help="List findings.")
@@ -66,11 +66,9 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
 def run(args: argparse.Namespace) -> int:
     with CaseStore.open(args.workspace, args.case) as case:
         if args.finding_command == "add":
-            details = (
-                _read_details(args.details_file)
-                if args.details_file is not None
-                else args.details
-            )
+            details = args.details
+            if args.details_file is not None:
+                details = _read_details(args.details_file)
             finding = Finding(
                 title=args.title,
                 category=args.category,
