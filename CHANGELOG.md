@@ -95,8 +95,108 @@ but the Python and command-line APIs may change between minor releases.
   container cleanup.
 - Strict structured-JSON comparison that distinguishes booleans from numbers
   and rejects non-finite values.
+- An opt-in Certificate Transparency collector that reads the public crt.sh
+  index with two bounded queries, never contacts the domain, and publishes
+  log-entry, issuing-authority, and recovered-name records as candidate
+  infrastructure with coverage stating that issuance is not existence.
+- Byte-reproducible CycloneDX 1.6 export of a case package graph, with case
+  entity identifiers as component references, exact linked observation IDs,
+  modes, and source URIs carried in namespaced properties without fabricating
+  CycloneDX identity techniques or confidence, coverage records carried as
+  annotations with their declared gaps, a digest-derived serial number, and an
+  omitted metadata timestamp unless one is explicitly supplied.
+- Supplied CycloneDX 1.4/1.5/1.6 import that recovers package identity from
+  Package URLs through the same canonicalisation as manifest analysis, so
+  imported and derived entity identifiers converge instead of forking the
+  graph, and records everything as `asserted` claims with mandatory
+  nothing-was-verified coverage gaps and rejection rather than truncation on
+  every cap.
+- `resurgam sbom export` and `resurgam sbom import` commands.
+- A gap-driven investigation harness that reads the coverage ledger back: a
+  per-subject account of which applicable capability is complete, partial,
+  failed, unavailable, not applicable, or entirely absent, computed from a
+  declarative capability matrix whose capability strings are drift-tested
+  against the collectors that emit them.
+- One immutable, registry-backed capability definition/call/outcome contract
+  shared by case investigation and artifact infrastructure pivots. Bound calls
+  fix the target, provider, tool version, mode, contact/risk class, approval
+  requirement, limits, scope, command, and execution fingerprint before a
+  planner can propose them.
+- A strict investigation request with an analyst goal, optional exact subject
+  target, capability/provider/provider-kind/risk allowlists, active/network
+  policy, and total/network step budgets. Custom planners can only subset or
+  reorder the canonical eligible calls; target expansion or call mutation is
+  rejected.
+- A pluggable `Planner` protocol with a shipped deterministic coverage-gap
+  planner, producing bounded, digest-gated investigation plans that order
+  absent before retryable failure and offline before network work; planner
+  output is a plan, never evidence, and always passes registry, request, and
+  digest validation before execution.
+- A deterministic investigation report whose centrepiece is what is not known:
+  every ready/retryable capability, fixed-profile block, unavailable provider,
+  unsupported target, unrouted kind, and verbatim coverage gap with the
+  coverage identifiers behind it, plus known counts, next actions, freshness,
+  and digest provenance.
+- `resurgam investigate plan`, `resurgam investigate run`, and
+  `resurgam investigate report` commands. Runs reject stale plans instead of
+  refreshing them, refuse network steps unless explicitly allowed, defer
+  analyser steps with the command that performs them, commit successful
+  collector batches in one transaction bound to the planned graph and complete
+  coverage-snapshot digests, and record one `investigation.gap-driven-run`
+  coverage record accounting for everything they did not do.
+- Disclosure of entity kinds that have **no** capability route. The coverage
+  ledger counts their entities and subjects, the count is inside the ledger
+  digest, the report carries them under `unknown.unrouted_kinds` with a fixed
+  explanation, and both `investigate plan` and `investigate report` print them,
+  so an empty open-capability list can never be read as "everything is
+  covered".
+- Capabilities recorded `unavailable` are reported under
+  `unknown.unavailable_capabilities` with their gaps. They remain deliberately
+  unplanned — a provider that could not run would fail identically on a
+  re-proposed step — but they are no longer invisible between `complete` and
+  `absent`.
+- A bounded read-only **Investigation** view in the packaged React dashboard,
+  showing the default whole-case goal/policy, compatible completed work,
+  blocked/unavailable/unsupported questions, registry-bound calls with exact
+  tool profiles and fingerprints, and request/plan digests. The dashboard has
+  no execution endpoint; approval and execution remain CLI-only.
+- An opt-in `osv-package` collector that asks OSV which published advisories
+  name a package identity or match an exact package-version identity, closing
+  the loop between an artifact's dependency inventory and known
+  vulnerabilities. Versionless package queries remain lead discovery; exact
+  package-version queries map supported PURL ecosystems to OSV coordinates and
+  match published advisory ranges. Both remain `candidate` findings because
+  artifact presence, reachability, and exploitability are separate questions. Its
+  `vulnerability` entities are identical to the ones the `osv` record collector
+  produces for the same advisory, and separate `package` and `package-version`
+  routes make the dependency surface visible to `resurgam investigate`.
+- `BoundedHTTPClient.post_json`: a bounded canonical-JSON POST reusing every
+  existing control, with the request body capped before anything is sent and a
+  redirect on a request that carries a body refused rather than followed.
 
 ### Changed
+
+- Investigation coverage now matches the registered capability profile by
+  definition/call/execution fingerprints (with a strict metadata-compatible
+  legacy path) and uses the latest compatible outcome, not the best status ever
+  observed. Fixed-profile partial results become blocked, while transient
+  failures receive only their registered bounded retries.
+- Artifact-derived pivot approval now binds the graph, complete coverage
+  snapshot, explicit prior-action posture, indicators, candidates, and exact
+  capability calls. The committed publication retains the full approval
+  preimage plus typed successful/failed outcomes and exact fingerprints;
+  concurrent graph or coverage changes abort publication, transient failures
+  are retry-bounded, and unchanged fixed-profile partial results are blocked
+  instead of repeated.
+- `resurgam sbom export` without `--output` now writes the document to stdout
+  and the human summary, including every coverage gap, to stderr. Piping the
+  document is unchanged; the gaps are no longer hidden by the default
+  invocation. `--output` and `--json` behave as before.
+- Dashboard and documentation lockfiles now use patched `nanoid` 3.3.18. The
+  documentation audit continues to fail on every new high/critical advisory
+  while narrowly recording Docusaurus's two no-fix, build-time `image-size`
+  advisories; that exception verifies the exact advisory roots and dependency
+  version and refuses ICNS/JPEG XL/HEIF documentation inputs.
 
 - The former host-process Ghidra backend is retired and fails closed; callers
   can no longer select `analyzeHeadless`, `GHIDRA_HOME`, arbitrary scripts, or
