@@ -27,6 +27,7 @@ export function DashboardShell({
 }: DashboardShellProps) {
   const navigation: readonly NavigationItem[] = [
     { key: "overview", label: "Case overview", shortLabel: "Overview" },
+    { key: "investigation", label: "Investigation", shortLabel: "Investigate" },
     { key: "comparisons", label: "Release comparisons", shortLabel: "Comparisons" },
     {
       key: "graph",
@@ -71,27 +72,28 @@ export function DashboardShell({
         </div>
 
         <nav className="primary-nav">
-          {navigation.map((item) => (
-            <a
-              key={item.key}
-              href={viewHref(item.key)}
-              className={
-                item.key === activeView ? "primary-nav__link is-active" : "primary-nav__link"
-              }
-              aria-current={item.key === activeView ? "page" : undefined}
-              onClick={(event) => {
-                if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
-                  event.preventDefault();
-                  onNavigate(item.key);
-                }
-              }}
-            >
-              <span>{item.label}</span>
-              {item.count === undefined ? null : (
-                <span className="primary-nav__count">{item.count}</span>
-              )}
-            </a>
-          ))}
+          {navigation.map((item) => {
+            const active = item.key === activeView;
+            const className = navigationClassName(active);
+            const ariaCurrent = navigationAriaCurrent(active);
+            return (
+              <a
+                key={item.key}
+                href={viewHref(item.key)}
+                className={className}
+                aria-current={ariaCurrent}
+                onClick={(event) => {
+                  if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
+                    event.preventDefault();
+                    onNavigate(item.key);
+                  }
+                }}
+              >
+                <span>{item.label}</span>
+                <NavigationCount count={item.count} />
+              </a>
+            );
+          })}
         </nav>
 
         <div className="session-notice">
@@ -114,19 +116,22 @@ export function DashboardShell({
           <span className="mobile-header__case">{caseSlug}</span>
         </header>
         <nav className="mobile-nav" aria-label="Case sections">
-          {navigation.map((item) => (
-            <a
-              key={item.key}
-              href={viewHref(item.key)}
-              aria-current={item.key === activeView ? "page" : undefined}
-              onClick={(event) => {
-                event.preventDefault();
-                onNavigate(item.key);
-              }}
-            >
-              {item.shortLabel}
-            </a>
-          ))}
+          {navigation.map((item) => {
+            const ariaCurrent = navigationAriaCurrent(item.key === activeView);
+            return (
+              <a
+                key={item.key}
+                href={viewHref(item.key)}
+                aria-current={ariaCurrent}
+                onClick={(event) => {
+                  event.preventDefault();
+                  onNavigate(item.key);
+                }}
+              >
+                {item.shortLabel}
+              </a>
+            );
+          })}
         </nav>
         <main id="main-content" className="main-content" tabIndex={-1}>
           {children}
@@ -134,4 +139,25 @@ export function DashboardShell({
       </div>
     </div>
   );
+}
+
+function navigationClassName(active: boolean): string {
+  if (active) {
+    return "primary-nav__link is-active";
+  }
+  return "primary-nav__link";
+}
+
+function navigationAriaCurrent(active: boolean): "page" | undefined {
+  if (active) {
+    return "page";
+  }
+  return undefined;
+}
+
+function NavigationCount({ count }: { readonly count: number | undefined }) {
+  if (count === undefined) {
+    return null;
+  }
+  return <span className="primary-nav__count">{count}</span>;
 }

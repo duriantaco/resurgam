@@ -27,12 +27,6 @@ from resurgam.intelligence.analysis_store import (
     AnalysisOutputLimits,
     AnalysisStore,
 )
-from resurgam.intelligence.artifacts import (
-    Artifact,
-    ArtifactStore,
-    inspect_artifact,
-    inspect_artifact_header,
-)
 from resurgam.intelligence.analyzers import (
     ARTIFACT_CONTAINER_INVENTORY,
     ARTIFACT_DEPENDENCY_INVENTORY,
@@ -53,15 +47,22 @@ from resurgam.intelligence.analyzers import (
     AnalysisResult,
     build_builtin_registry,
 )
+from resurgam.intelligence.artifacts import (
+    Artifact,
+    ArtifactStore,
+    inspect_artifact,
+    inspect_artifact_header,
+)
+from resurgam.intelligence.capabilities import coverage_snapshot_sha256
 from resurgam.intelligence.case import CaseStore
 from resurgam.intelligence.collectors.base import CollectionBatch
+from resurgam.intelligence.comparison import build_artifact_comparison
 from resurgam.intelligence.container_images import (
     CONTAINER_ANALYZER_NAME,
     ContainerInventoryLimits,
     ContainerInventoryResult,
     analyse_container_archive,
 )
-from resurgam.intelligence.comparison import build_artifact_comparison
 from resurgam.intelligence.decomposition import (
     DecompositionLimits,
     decompose_artifact,
@@ -78,18 +79,18 @@ from resurgam.intelligence.ecosystem_manifests import (
     classify_direct_source_name,
 )
 from resurgam.intelligence.identifiers import normalize_identifier
+from resurgam.intelligence.mobile_metadata import (
+    MOBILE_METADATA_ANALYZER_NAME,
+    MobileMetadataLimits,
+    MobileMetadataResult,
+    analyse_mobile_artifact,
+)
 from resurgam.intelligence.model import (
     Coverage,
     Entity,
     Observation,
     Relationship,
     Subject,
-)
-from resurgam.intelligence.mobile_metadata import (
-    MOBILE_METADATA_ANALYZER_NAME,
-    MobileMetadataLimits,
-    MobileMetadataResult,
-    analyse_mobile_artifact,
 )
 from resurgam.intelligence.native_graph import (
     NATIVE_GRAPH_SCHEMA,
@@ -99,17 +100,21 @@ from resurgam.intelligence.native_graph import (
     normalise_native_graph,
 )
 from resurgam.intelligence.package_identity import canonical_package_name
-from resurgam.intelligence.recursive_decomposition import (
-    RecursiveDecompositionResult,
-    decompose_artifact_tree as decompose_artifact_tree_bytes,
-)
 from resurgam.intelligence.reconstruction import (
     CaseReconstructionPlan,
     ReconstructionBudgets,
     ReconstructionInterface,
     ReconstructionRunnerPolicy,
     ReconstructionSchemaInput,
+)
+from resurgam.intelligence.reconstruction import (
     plan_case_reconstruction as _plan_case_reconstruction,
+)
+from resurgam.intelligence.recursive_decomposition import (
+    RecursiveDecompositionResult,
+)
+from resurgam.intelligence.recursive_decomposition import (
+    decompose_artifact_tree as decompose_artifact_tree_bytes,
 )
 from resurgam.intelligence.specialized_graph import (
     SpecializedGraphResult,
@@ -126,16 +131,16 @@ from resurgam.static import (
     materialise_inventory_result,
 )
 from resurgam.tooling import (
-    NativeInventoryToolRun,
     NativeInventoryConfiguration,
+    NativeInventoryToolRun,
     ToolExecutionLimits,
     ToolExecutor,
     ToolRunReceipt,
+    ghidra_v1,
+    native_inventory_v1,
 )
-from resurgam.tooling import ghidra_v1, native_inventory_v1
 from resurgam.tooling.contracts import GhidraConfiguration
 from resurgam.tooling.executor import GhidraToolRun
-
 
 _RAW_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -189,12 +194,31 @@ def commit_collection_batch(
 def commit_collection_batches(
     case: CaseStore,
     batches: Iterable[CollectionBatch],
+    *,
+    expected_graph_sha256: str | None = None,
+    expected_coverage_sha256: str | None = None,
 ) -> tuple[dict[str, Any], ...]:
-    """Validate all batches before committing their graphs in one transaction."""
+    """Validate all batches before committing their graphs in one transaction.
+
+    The optional graph and coverage digests are optimistic concurrency
+    boundaries for approved orchestration.  When supplied, both are checked
+    while the case's ``BEGIN IMMEDIATE`` writer transaction is held, leaving
+    no concurrent-write gap between snapshot validation and mutation.
+    """
 
     materialized = tuple(batches)
     if not materialized:
         raise ValueError("at least one collection batch is required")
+    if expected_graph_sha256 is not None and (
+        not isinstance(expected_graph_sha256, str)
+        or not _SHA256.fullmatch(expected_graph_sha256)
+    ):
+        raise ValueError("expected graph digest must be lowercase SHA-256")
+    if expected_coverage_sha256 is not None and (
+        not isinstance(expected_coverage_sha256, str)
+        or not _SHA256.fullmatch(expected_coverage_sha256)
+    ):
+        raise ValueError("expected coverage digest must be lowercase SHA-256")
 
     existing = case.export_graph()
     entity_ids = frozenset(str(record["id"]) for record in existing["entities"])
@@ -216,6 +240,21 @@ def commit_collection_batches(
     raw_results: list[tuple[Path, bool]] = []
     try:
         with case.transaction():
+            if (
+                expected_graph_sha256 is not None
+                and stable_digest(case.export_graph()) != expected_graph_sha256
+            ):
+                raise ValueError(
+                    "case graph changed before the approved collection commit"
+                )
+            if (
+                expected_coverage_sha256 is not None
+                and coverage_snapshot_sha256(case.list_coverage())
+                != expected_coverage_sha256
+            ):
+                raise ValueError(
+                    "case coverage changed before the approved collection commit"
+                )
             for batch in materialized:
                 raw_results.append(
                     _store_raw_payload(
@@ -499,8 +538,9 @@ def compare_case_artifacts(
         requested=candidate_decomposition,
         role="candidate",
     )
-    verified_baseline_decomposition = (
-        _verified_artifact_decomposition(
+    verified_baseline_decomposition = None
+    if baseline_decomposition_record is not None:
+        verified_baseline_decomposition = _verified_artifact_decomposition(
             case,
             graph,
             baseline_decomposition_record[0],
@@ -510,11 +550,9 @@ def compare_case_artifacts(
             analysis_evidence_ids=baseline_evidence,
             role="baseline",
         )
-        if baseline_decomposition_record is not None
-        else None
-    )
-    verified_candidate_decomposition = (
-        _verified_artifact_decomposition(
+    verified_candidate_decomposition = None
+    if candidate_decomposition_record is not None:
+        verified_candidate_decomposition = _verified_artifact_decomposition(
             case,
             graph,
             candidate_decomposition_record[0],
@@ -524,9 +562,6 @@ def compare_case_artifacts(
             analysis_evidence_ids=candidate_evidence,
             role="candidate",
         )
-        if candidate_decomposition_record is not None
-        else None
-    )
 
     created_at = _render_timestamp((clock or _utc_now)())
     report = build_artifact_comparison(
@@ -567,6 +602,16 @@ def compare_case_artifacts(
         + "\n"
     ).encode("utf-8")
     payload_digest = hashlib.sha256(payload).hexdigest()
+    baseline_decomposition_id = None
+    if verified_baseline_decomposition is not None:
+        baseline_decomposition_id = verified_baseline_decomposition[
+            "decomposition_id"
+        ]
+    candidate_decomposition_id = None
+    if verified_candidate_decomposition is not None:
+        candidate_decomposition_id = verified_candidate_decomposition[
+            "decomposition_id"
+        ]
     observation = Observation(
         collector="comparison.artifact",
         version="2",
@@ -580,16 +625,8 @@ def compare_case_artifacts(
             "candidate_artifact_sha256": candidate_digest,
             "baseline_analysis_id": str(baseline_record["id"]),
             "candidate_analysis_id": str(candidate_record["id"]),
-            "baseline_decomposition_id": (
-                verified_baseline_decomposition["decomposition_id"]
-                if verified_baseline_decomposition is not None
-                else None
-            ),
-            "candidate_decomposition_id": (
-                verified_candidate_decomposition["decomposition_id"]
-                if verified_candidate_decomposition is not None
-                else None
-            ),
+            "baseline_decomposition_id": baseline_decomposition_id,
+            "candidate_decomposition_id": candidate_decomposition_id,
             "status": report["status"],
             "disposition": report["disposition"]["status"],
         },
@@ -1082,16 +1119,17 @@ def _ecosystem_direct_manifest_hint(
         key=lambda item: (item["kind"], item["source_name"], item["evidence_id"])
     )
     kinds = sorted({item["kind"] for item in candidates})
-    selected_kind = kinds[0] if len(kinds) == 1 else None
+    selected_kind = None
+    if len(kinds) == 1:
+        selected_kind = kinds[0]
+    hint_status = "unavailable"
+    if kinds:
+        hint_status = "ambiguous"
+    if selected_kind is not None:
+        hint_status = "selected"
     return {
         "schema_version": "resurgam.direct-manifest-hint.v1",
-        "status": (
-            "selected"
-            if selected_kind is not None
-            else "ambiguous"
-            if kinds
-            else "unavailable"
-        ),
+        "status": hint_status,
         "kind": selected_kind,
         "candidate_kinds": kinds,
         "sources": candidates[:32],
@@ -1169,11 +1207,9 @@ def _analysis_coverage_records(
         requested = tuple(str(item) for item in result["requested_capabilities"])
         completed = tuple(str(item) for item in result["completed_capabilities"])
         raw_status = str(result["status"])
-        status = (
-            raw_status
-            if raw_status in {"complete", "partial", "failed", "unavailable"}
-            else "failed"
-        )
+        status = "failed"
+        if raw_status in {"complete", "partial", "failed", "unavailable"}:
+            status = raw_status
         gaps = {
             f"Capability {capability} did not complete."
             for capability in requested
@@ -1246,21 +1282,18 @@ def analyse_case_artifact(
         artifact_entity_id=str(artifact_record["id"]),
         artifact_format=artifact_format,
     )
-    direct_manifest_kind = (
-        str(ecosystem_direct_hint["kind"])
-        if ecosystem_direct_hint is not None
-        and isinstance(ecosystem_direct_hint.get("kind"), str)
-        else None
-    )
+    direct_manifest_kind = None
+    if ecosystem_direct_hint is not None and isinstance(
+        ecosystem_direct_hint.get("kind"), str
+    ):
+        direct_manifest_kind = str(ecosystem_direct_hint["kind"])
     specialized_format_hint = _specialized_source_format_hint(
         case,
         artifact_entity_id=str(artifact_record["id"]),
     )
-    specialized_format = (
-        str(specialized_format_hint["format"])
-        if specialized_format_hint is not None
-        else artifact_format
-    )
+    specialized_format = artifact_format
+    if specialized_format_hint is not None:
+        specialized_format = str(specialized_format_hint["format"])
     selected_ghidra = bool(ghidra)
     store = AnalysisStore(case.root / "analysis", limits=output_limits)
     graph_limits = native_graph_limits or NativeGraphLimits()
@@ -1305,17 +1338,21 @@ def analyse_case_artifact(
         if registration.metadata.name == static_plan.selected_analyzer
     )
     isolated_static = static_plan.selected_analyzer == "resurgam.native-inventory"
-    effective_tool_limits = (
-        ToolExecutionLimits(
+    effective_tool_limits = None
+    if isolated_static:
+        effective_tool_limits = ToolExecutionLimits(
             timeout_seconds=static_limits.timeout_seconds,
             cpu_seconds=max(1, math.ceil(static_limits.timeout_seconds)),
             memory_bytes=static_limits.memory_bytes,
             pids=static_limits.max_processes,
             max_capture_bytes=static_limits.max_output_bytes,
         )
-        if isolated_static
-        else None
-    )
+    static_tool_image = None
+    if isolated_static:
+        static_tool_image = tool_image
+    effective_tool_limits_record = None
+    if effective_tool_limits is not None:
+        effective_tool_limits_record = effective_tool_limits.to_dict()
     static_configuration = {
         "schema_version": "resurgam.static-configuration.v2",
         "analyzer": static_plan.selected_analyzer,
@@ -1325,12 +1362,8 @@ def analyse_case_artifact(
         "source_reference": "sha256",
         "plan_sha256": static_plan.digest,
         "analyzer_metadata_sha256": static_candidate.metadata_sha256,
-        "tool_image": tool_image if isolated_static else None,
-        "effective_tool_limits": (
-            effective_tool_limits.to_dict()
-            if effective_tool_limits is not None
-            else None
-        ),
+        "tool_image": static_tool_image,
+        "effective_tool_limits": effective_tool_limits_record,
     }
     static_configuration_sha256 = stable_digest(static_configuration)
     graph_enabled = artifact_format in NATIVE_GHIDRA_FORMATS
@@ -1405,8 +1438,9 @@ def analyse_case_artifact(
     if not isinstance(selected_container_limits, ContainerInventoryLimits):
         raise TypeError("container_limits must be ContainerInventoryLimits")
     container_enabled = specialized_format in CONTAINER_INVENTORY_FORMATS
-    container_profile = (
-        _prepare_inprocess_profile(
+    container_profile = None
+    if container_enabled:
+        container_profile = _prepare_inprocess_profile(
             artifact_sha256=digest,
             artifact_format=specialized_format,
             capability=ARTIFACT_CONTAINER_INVENTORY,
@@ -1417,15 +1451,13 @@ def analyse_case_artifact(
             max_output_bytes=store.limits.max_total_bytes,
             source_format_hint=specialized_format_hint,
         )
-        if container_enabled
-        else None
-    )
     selected_mobile_limits = mobile_limits or MobileMetadataLimits()
     if not isinstance(selected_mobile_limits, MobileMetadataLimits):
         raise TypeError("mobile_limits must be MobileMetadataLimits")
     mobile_enabled = specialized_format in MOBILE_METADATA_FORMATS
-    mobile_profile = (
-        _prepare_inprocess_profile(
+    mobile_profile = None
+    if mobile_enabled:
+        mobile_profile = _prepare_inprocess_profile(
             artifact_sha256=digest,
             artifact_format=specialized_format,
             capability=ARTIFACT_MOBILE_METADATA,
@@ -1436,9 +1468,6 @@ def analyse_case_artifact(
             max_output_bytes=store.limits.max_total_bytes,
             source_format_hint=specialized_format_hint,
         )
-        if mobile_enabled
-        else None
-    )
 
     with store.stage() as stage:
         static_root = stage / "static"
@@ -1611,15 +1640,14 @@ def analyse_case_artifact(
             )
             ecosystem_manifest = store.manifest(ecosystem_root)
             ecosystem_tool_sha256 = str(ecosystem_implementation["sha256"])
+            ecosystem_stop_warnings: tuple[str, ...] = ()
+            if ecosystem_inventory.stop_reason is not None:
+                ecosystem_stop_warnings = (ecosystem_inventory.stop_reason,)
             ecosystem_warnings = tuple(
                 dict.fromkeys(
                     (
                         *ecosystem_inventory.warnings,
-                        *(
-                            (ecosystem_inventory.stop_reason,)
-                            if ecosystem_inventory.stop_reason is not None
-                            else ()
-                        ),
+                        *ecosystem_stop_warnings,
                     )
                 )
             )
@@ -1688,6 +1716,15 @@ def analyse_case_artifact(
                 completed_ecosystem_capabilities = (ARTIFACT_MANIFEST_INVENTORY,)
             else:
                 completed_ecosystem_capabilities = ()
+            ecosystem_output_sha256 = None
+            if ecosystem_inventory.status != "failed":
+                ecosystem_output_sha256 = ecosystem_manifest.digest
+            ecosystem_reason = (
+                ecosystem_inventory.stop_reason
+                or "one or more manifests were not fully parsed"
+            )
+            if ecosystem_inventory.status == "complete":
+                ecosystem_reason = None
             ecosystem_analysis_result = AnalysisResult(
                 request_digest=ecosystem_request.digest,
                 artifact_sha256=digest,
@@ -1699,18 +1736,9 @@ def analyse_case_artifact(
                 status=ecosystem_inventory.status,
                 configuration_sha256=ecosystem_configuration_sha256,
                 limits_sha256=ecosystem_request.limits.digest,
-                output_sha256=(
-                    ecosystem_manifest.digest
-                    if ecosystem_inventory.status != "failed"
-                    else None
-                ),
+                output_sha256=ecosystem_output_sha256,
                 tool_sha256=ecosystem_tool_sha256,
-                reason=(
-                    None
-                    if ecosystem_inventory.status == "complete"
-                    else ecosystem_inventory.stop_reason
-                    or "one or more manifests were not fully parsed"
-                ),
+                reason=ecosystem_reason,
                 warnings=ecosystem_warnings,
             )
             ecosystem_record = {
@@ -1745,6 +1773,9 @@ def analyse_case_artifact(
             container_candidate = container_profile["candidate"]
             container_metadata = container_profile["metadata"]
             container_implementation = container_profile["implementation"]
+            container_stop_warnings: tuple[str, ...] = ()
+            if container_inventory.stop_reason is not None:
+                container_stop_warnings = (container_inventory.stop_reason,)
             container_warnings = tuple(
                 dict.fromkeys(
                     (
@@ -1752,11 +1783,7 @@ def analyse_case_artifact(
                             f"{item.code}: {item.message}"
                             for item in container_inventory.diagnostics[:32]
                         ),
-                        *(
-                            (container_inventory.stop_reason,)
-                            if container_inventory.stop_reason is not None
-                            else ()
-                        ),
+                        *container_stop_warnings,
                     )
                 )
             )
@@ -1794,6 +1821,17 @@ def analyse_case_artifact(
                     "receipt": container_receipt,
                 }
             )
+            completed_container_capabilities: tuple[str, ...] = ()
+            if container_inventory.status != "failed":
+                completed_container_capabilities = (ARTIFACT_CONTAINER_INVENTORY,)
+            container_output_sha256 = None
+            if container_inventory.status != "failed":
+                container_output_sha256 = container_manifest.digest
+            container_reason = (
+                container_inventory.stop_reason or "container metadata was incomplete"
+            )
+            if container_inventory.status == "complete":
+                container_reason = None
             container_analysis_result = AnalysisResult(
                 request_digest=container_request.digest,
                 artifact_sha256=digest,
@@ -1801,26 +1839,13 @@ def analyse_case_artifact(
                 analyzer_name=CONTAINER_ANALYZER_NAME,
                 analyzer_version=container_candidate.version,
                 requested_capabilities=container_request.requested_capabilities,
-                completed_capabilities=(
-                    (ARTIFACT_CONTAINER_INVENTORY,)
-                    if container_inventory.status != "failed"
-                    else ()
-                ),
+                completed_capabilities=completed_container_capabilities,
                 status=container_inventory.status,
                 configuration_sha256=container_profile["configuration_sha256"],
                 limits_sha256=container_request.limits.digest,
-                output_sha256=(
-                    container_manifest.digest
-                    if container_inventory.status != "failed"
-                    else None
-                ),
+                output_sha256=container_output_sha256,
                 tool_sha256=container_implementation["sha256"],
-                reason=(
-                    None
-                    if container_inventory.status == "complete"
-                    else container_inventory.stop_reason
-                    or "container metadata was incomplete"
-                ),
+                reason=container_reason,
                 warnings=container_warnings,
             )
             container_record = {
@@ -1855,15 +1880,14 @@ def analyse_case_artifact(
             mobile_candidate = mobile_profile["candidate"]
             mobile_metadata = mobile_profile["metadata"]
             mobile_implementation = mobile_profile["implementation"]
+            mobile_stop_warnings: tuple[str, ...] = ()
+            if mobile_inventory.stop_reason is not None:
+                mobile_stop_warnings = (mobile_inventory.stop_reason,)
             mobile_warnings = tuple(
                 dict.fromkeys(
                     (
                         *mobile_inventory.warnings,
-                        *(
-                            (mobile_inventory.stop_reason,)
-                            if mobile_inventory.stop_reason is not None
-                            else ()
-                        ),
+                        *mobile_stop_warnings,
                     )
                 )
             )
@@ -1901,6 +1925,17 @@ def analyse_case_artifact(
                     "receipt": mobile_receipt,
                 }
             )
+            completed_mobile_capabilities: tuple[str, ...] = ()
+            if mobile_inventory.status != "failed":
+                completed_mobile_capabilities = (ARTIFACT_MOBILE_METADATA,)
+            mobile_output_sha256 = None
+            if mobile_inventory.status != "failed":
+                mobile_output_sha256 = mobile_manifest.digest
+            mobile_reason = (
+                mobile_inventory.stop_reason or "mobile metadata was incomplete"
+            )
+            if mobile_inventory.status == "complete":
+                mobile_reason = None
             mobile_analysis_result = AnalysisResult(
                 request_digest=mobile_request.digest,
                 artifact_sha256=digest,
@@ -1908,26 +1943,13 @@ def analyse_case_artifact(
                 analyzer_name=MOBILE_METADATA_ANALYZER_NAME,
                 analyzer_version=mobile_candidate.version,
                 requested_capabilities=mobile_request.requested_capabilities,
-                completed_capabilities=(
-                    (ARTIFACT_MOBILE_METADATA,)
-                    if mobile_inventory.status != "failed"
-                    else ()
-                ),
+                completed_capabilities=completed_mobile_capabilities,
                 status=mobile_inventory.status,
                 configuration_sha256=mobile_profile["configuration_sha256"],
                 limits_sha256=mobile_request.limits.digest,
-                output_sha256=(
-                    mobile_manifest.digest
-                    if mobile_inventory.status != "failed"
-                    else None
-                ),
+                output_sha256=mobile_output_sha256,
                 tool_sha256=mobile_implementation["sha256"],
-                reason=(
-                    None
-                    if mobile_inventory.status == "complete"
-                    else mobile_inventory.stop_reason
-                    or "mobile metadata was incomplete"
-                ),
+                reason=mobile_reason,
                 warnings=mobile_warnings,
             )
             mobile_record = {
@@ -2103,7 +2125,9 @@ def analyse_case_artifact(
                 warning.startswith(_GHIDRA_DECOMPILATION_WARNING)
                 for warning in ghidra_run.result["warnings"]
             )
-            ghidra_status = "partial" if incomplete_decompilation else "complete"
+            ghidra_status = "complete"
+            if incomplete_decompilation:
+                ghidra_status = "partial"
             ghidra_completed_capabilities = tuple(
                 capability
                 for capability in ghidra_request.requested_capabilities
@@ -2152,6 +2176,9 @@ def analyse_case_artifact(
                 ],
                 "warnings": list(ghidra_warnings),
             }
+            ghidra_reason = None
+            if incomplete_decompilation:
+                ghidra_reason = "one or more Ghidra decompilations were incomplete"
             ghidra_analysis_result = AnalysisResult(
                 request_digest=ghidra_request.digest,
                 artifact_sha256=digest,
@@ -2165,11 +2192,7 @@ def analyse_case_artifact(
                 limits_sha256=ghidra_limits.digest,
                 output_sha256=ghidra_manifest.digest,
                 tool_sha256=ghidra_tool_sha256,
-                reason=(
-                    "one or more Ghidra decompilations were incomplete"
-                    if incomplete_decompilation
-                    else None
-                ),
+                reason=ghidra_reason,
                 warnings=ghidra_warnings,
             )
             ghidra_diagnostics = {
@@ -2188,18 +2211,18 @@ def analyse_case_artifact(
             analyzer_results.append(mobile_analysis_result.to_dict())
         if ghidra_analysis_result is not None:
             analyzer_results.append(ghidra_analysis_result.to_dict())
+        container_configuration = None
+        if container_profile is not None:
+            container_configuration = container_profile["configuration"]
+        mobile_configuration = None
+        if mobile_profile is not None:
+            mobile_configuration = mobile_profile["configuration"]
         combined_configuration = {
             "schema_version": "resurgam.artifact-analysis-configuration.v4",
             "static": static_configuration,
             "ecosystem": ecosystem_configuration,
-            "container": (
-                container_profile["configuration"]
-                if container_profile is not None
-                else None
-            ),
-            "mobile": (
-                mobile_profile["configuration"] if mobile_profile is not None else None
-            ),
+            "container": container_configuration,
+            "mobile": mobile_configuration,
             "ghidra": ghidra_configuration,
             "native_graph": graph_configuration,
             "output_limits": store.limits.to_dict(),
@@ -2342,8 +2365,12 @@ def analyse_case_artifact(
                 **ghidra_arguments,
             )
 
-        normalization = (
-            {
+        normalization = {
+            "selected": False,
+            "reason": "artifact format is outside the native graph route",
+        }
+        if native_graph is not None:
+            normalization = {
                 "selected": True,
                 "schema_version": native_graph.schema_version,
                 "configuration_sha256": stable_digest(graph_configuration),
@@ -2360,14 +2387,12 @@ def analyse_case_artifact(
                 ],
                 "warnings": list(native_graph.warnings),
             }
-            if native_graph is not None
-            else {
-                "selected": False,
-                "reason": "artifact format is outside the native graph route",
-            }
-        )
-        ecosystem_normalization = (
-            {
+        ecosystem_normalization = {
+            "selected": False,
+            "reason": "artifact format is outside the ecosystem graph route",
+        }
+        if ecosystem_graph is not None:
+            ecosystem_normalization = {
                 "selected": True,
                 "schema_version": "resurgam.ecosystem-graph.v1",
                 "configuration_sha256": ecosystem_configuration_sha256,
@@ -2380,28 +2405,20 @@ def analyse_case_artifact(
                 "relationship_ids": [item.id for item in ecosystem_graph.relationships],
                 "warnings": list(ecosystem_graph.warnings),
             }
-            if ecosystem_graph is not None
-            else {
-                "selected": False,
-                "reason": "artifact format is outside the ecosystem graph route",
-            }
-        )
+        container_configuration_sha256 = None
+        if container_profile is not None:
+            container_configuration_sha256 = container_profile["configuration_sha256"]
         container_normalization = _specialized_normalization_record(
             container_graph,
-            configuration_sha256=(
-                container_profile["configuration_sha256"]
-                if container_profile is not None
-                else None
-            ),
+            configuration_sha256=container_configuration_sha256,
             unavailable_reason="artifact format is outside the container graph route",
         )
+        mobile_configuration_sha256 = None
+        if mobile_profile is not None:
+            mobile_configuration_sha256 = mobile_profile["configuration_sha256"]
         mobile_normalization = _specialized_normalization_record(
             mobile_graph,
-            configuration_sha256=(
-                mobile_profile["configuration_sha256"]
-                if mobile_profile is not None
-                else None
-            ),
+            configuration_sha256=mobile_configuration_sha256,
             unavailable_reason="artifact format is outside the mobile graph route",
         )
         run_receipt = {
@@ -2452,6 +2469,16 @@ def analyse_case_artifact(
 
         raw_result: tuple[Path, bool] | None = None
         publication = None
+        ecosystem_entities: tuple[Entity, ...] = ()
+        ecosystem_relationships: tuple[Relationship, ...] = ()
+        if ecosystem_graph is not None:
+            ecosystem_entities = ecosystem_graph.entities
+            ecosystem_relationships = ecosystem_graph.relationships
+        native_entities: tuple[Entity, ...] = ()
+        native_relationships: tuple[Relationship, ...] = ()
+        if native_graph is not None:
+            native_entities = native_graph.entities
+            native_relationships = native_graph.relationships
         with store.publication_lock():
             try:
                 publication = store.publish(
@@ -2467,32 +2494,24 @@ def analyse_case_artifact(
                         payload=analysis_payload,
                     )
                     case.add_entity(analysis_entity)
-                    for entity in (
-                        () if ecosystem_graph is None else ecosystem_graph.entities
-                    ):
+                    for entity in ecosystem_entities:
                         case.add_entity(entity)
-                    for entity in () if native_graph is None else native_graph.entities:
+                    for entity in native_entities:
                         case.add_entity(entity)
                     for entity in specialized_entities:
                         case.add_entity(entity)
                     case.add_observation(observation)
                     case.add_relationship(relationship)
-                    for ecosystem_relationship in (
-                        () if ecosystem_graph is None else ecosystem_graph.relationships
-                    ):
+                    for ecosystem_relationship in ecosystem_relationships:
                         case.add_relationship(ecosystem_relationship)
-                    for native_relationship in (
-                        () if native_graph is None else native_graph.relationships
-                    ):
+                    for native_relationship in native_relationships:
                         case.add_relationship(native_relationship)
                     for specialized_relationship in specialized_relationships:
                         case.add_relationship(specialized_relationship)
                     case.link_entity_evidence(analysis_entity.id, observation.id)
-                    for entity in (
-                        () if ecosystem_graph is None else ecosystem_graph.entities
-                    ):
+                    for entity in ecosystem_entities:
                         case.link_entity_evidence(entity.id, observation.id)
-                    for entity in () if native_graph is None else native_graph.entities:
+                    for entity in native_entities:
                         case.link_entity_evidence(entity.id, observation.id)
                     for entity in specialized_entities:
                         case.link_entity_evidence(entity.id, observation.id)
@@ -2500,16 +2519,12 @@ def analyse_case_artifact(
                         relationship.id,
                         observation.id,
                     )
-                    for ecosystem_relationship in (
-                        () if ecosystem_graph is None else ecosystem_graph.relationships
-                    ):
+                    for ecosystem_relationship in ecosystem_relationships:
                         case.link_relationship_evidence(
                             ecosystem_relationship.id,
                             observation.id,
                         )
-                    for native_relationship in (
-                        () if native_graph is None else native_graph.relationships
-                    ):
+                    for native_relationship in native_relationships:
                         case.link_relationship_evidence(
                             native_relationship.id,
                             observation.id,
@@ -2769,7 +2784,15 @@ def decompose_case_artifact_tree(
     for node in result.nodes:
         if node.layer is None and node.sequence != 0:
             continue
-        layer_record = node.layer.to_dict() if node.layer is not None else None
+        layer_record = None
+        if node.layer is not None:
+            layer_record = node.layer.to_dict()
+        plan_sha256 = None
+        if node.plan is not None:
+            plan_sha256 = node.plan.digest
+        layer_receipt_sha256 = None
+        if layer_record is not None:
+            layer_receipt_sha256 = stable_digest(layer_record)
         analysis_relationships.append(
             Relationship(
                 source_id=entities_by_sequence[node.sequence].id,
@@ -2779,14 +2802,8 @@ def decompose_case_artifact_tree(
                     "capability": "artifact.decompose",
                     "node_sequence": node.sequence,
                     "run_depth": node.depth,
-                    "plan_sha256": (
-                        node.plan.digest if node.plan is not None else None
-                    ),
-                    "layer_receipt_sha256": (
-                        stable_digest(layer_record)
-                        if layer_record is not None
-                        else None
-                    ),
+                    "plan_sha256": plan_sha256,
+                    "layer_receipt_sha256": layer_receipt_sha256,
                     "disposition": node.disposition,
                 },
             )
@@ -3195,10 +3212,13 @@ def _resolve_artifact_analysis(
         for identifier in evidence_ids
         if identifier in observation_by_id
     )
+    observed_at = None
+    if observed_at_values:
+        observed_at = observed_at_values[-1]
     return (
         selected,
         evidence_ids,
-        observed_at_values[-1] if observed_at_values else None,
+        observed_at,
     )
 
 
@@ -3838,7 +3858,9 @@ def _unsafe_decomposition_member_path(value: str, maximum_bytes: int) -> bool:
         return True
     if len(encoded) > maximum_bytes:
         return True
-    logical = value[:-1] if value.endswith("/") else value
+    logical = value
+    if value.endswith("/"):
+        logical = value[:-1]
     if not logical or logical.startswith("/") or _WINDOWS_ARCHIVE_MEMBER.match(logical):
         return True
     return any(part in {"", ".", ".."} for part in logical.split("/"))
@@ -4618,7 +4640,9 @@ def _sha256_file(path: Path) -> str:
 
 def _workspace_path(workspace: Path | str) -> Path:
     path = Path(workspace).expanduser()
-    return path if path.is_absolute() else Path.cwd() / path
+    if path.is_absolute():
+        return path
+    return Path.cwd() / path
 
 
 def _render_timestamp(value: datetime) -> str:

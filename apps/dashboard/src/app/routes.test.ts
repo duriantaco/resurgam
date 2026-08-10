@@ -14,6 +14,7 @@ describe("dashboard routes", () => {
 
   it("falls back to overview for unsupported views", () => {
     expect(parseView("?view=graph")).toBe("graph");
+    expect(parseView("?view=investigation")).toBe("investigation");
     expect(parseView("?view=comparisons")).toBe("comparisons");
     expect(parseView("?view=execute")).toBe("overview");
   });

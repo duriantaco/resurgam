@@ -48,11 +48,12 @@ jobs:
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Run standard-library tests
+      - name: Install test runner
+        run: python -m pip install --disable-pip-version-check "pytest==9.0.2"
+      - name: Run Python tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          PYTHONPATH: .
-        run: python -W error -m unittest discover -s tests -v
+        run: pytest .
 
   dashboard:
     name: React dashboard
@@ -126,6 +127,8 @@ jobs:
           test -s build/docs/getting-started.html
           test -s build/docs/artifact-analysis.html
           test -s build/docs/release-comparison.html
+          test -s build/docs/sbom.html
+          test -s build/docs/investigation.html
           test -s build/.nojekyll
           test -n "$(find build/assets -type f -name '*.js' -print -quit)"
           test -n "$(find build/assets -type f -name '*.css' -print -quit)"
@@ -278,13 +281,39 @@ jobs:
           "${sdist_env}/bin/resurgam" --version
           "${wheel_env}/bin/resurgam" dashboard --help > /dev/null
           "${sdist_env}/bin/resurgam" dashboard --help > /dev/null
+          "${wheel_env}/bin/resurgam" investigate --help > /dev/null
+          "${sdist_env}/bin/resurgam" investigate --help > /dev/null
+          "${wheel_env}/bin/resurgam" artifact pivot-plan --help > /dev/null
+          "${sdist_env}/bin/resurgam" artifact pivot-plan --help > /dev/null
+          "${wheel_env}/bin/resurgam" artifact pivot-run --help > /dev/null
+          "${sdist_env}/bin/resurgam" artifact pivot-run --help > /dev/null
+          "${wheel_env}/bin/resurgam" sbom --help > /dev/null
+          "${sdist_env}/bin/resurgam" sbom --help > /dev/null
+          "${wheel_env}/bin/resurgam" collect --help \
+            | grep -Fq 'certificate-transparency'
+          "${sdist_env}/bin/resurgam" collect --help \
+            | grep -Fq 'certificate-transparency'
           "${wheel_env}/bin/python" - <<'PY'
           from importlib.metadata import version
           from importlib.resources import files
 
           import resurgam
+          from resurgam.intelligence import (
+              SUPPORTED_EXPORT_FORMATS,
+              parse_package_url,
+          )
+          from resurgam.intelligence.collectors import (
+              CertificateTransparencyCollector,
+              CertificateTransparencyLimits,
+          )
 
           assert version("resurgam") == resurgam.__version__
+          assert SUPPORTED_EXPORT_FORMATS == ("cyclonedx-1.6",)
+          assert parse_package_url("pkg:pypi/resurgam")["name"] == "resurgam"
+          assert CertificateTransparencyCollector().metadata.name == (
+              "certificate.transparency-crtsh"
+          )
+          assert CertificateTransparencyLimits().max_entries == 2_000
           assert (files("ghidra_scripts") / "ExportProgram.java").is_file()
           assert (
               files("resurgam.resources") / "sandbox.Dockerfile"

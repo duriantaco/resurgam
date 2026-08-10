@@ -86,6 +86,31 @@ describe("dashboard API client", () => {
     });
   });
 
+  it("loads the current investigation through a case-scoped GET-only route", async () => {
+    const request = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(JSON.stringify({ schema_version: "resurgam.dashboard.investigation.v1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const client = createApiClient({
+      token: TOKEN,
+      caseSlug: "package-review",
+      fetchImplementation: request as typeof fetch,
+    });
+
+    await client.getInvestigation();
+
+    expect(request).toHaveBeenCalledOnce();
+    const [url, options] = request.mock.calls[0] ?? [];
+    expect(url).toBe("/api/v1/cases/package-review/investigation");
+    expect(options).toMatchObject({
+      method: "GET",
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+  });
+
   it("surfaces the bounded JSON error contract", async () => {
     const request = vi.fn(
       async () =>

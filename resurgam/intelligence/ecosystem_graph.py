@@ -12,7 +12,6 @@ from resurgam.intelligence.model import Entity, Relationship
 from resurgam.intelligence.package_identity import canonical_package_entity
 from resurgam.intelligence.technology_identity import canonical_technology_entity
 
-
 ECOSYSTEM_GRAPH_SCHEMA = "resurgam.ecosystem-graph.v1"
 
 
@@ -163,7 +162,7 @@ def normalise_ecosystem_graph(
             version = locked["version"]
             target = package_entity
             if isinstance(version, str) and version:
-                target = _package_version_entity(package_entity, version)
+                target = package_version_entity(package_entity, version)
                 _add_entity(entities, target)
                 _add_relationship(
                     relationships,
@@ -258,9 +257,43 @@ def normalise_ecosystem_graph(
     )
 
 
-def _package_version_entity(package: Entity, version: str) -> Entity:
-    purl = str(package.properties["purl"])
-    versioned_purl = f"{purl}@{quote(version, safe='._~-')}"
+def package_version_entity(package: Entity, version: str) -> Entity:
+    """Return the one version node shape shared by every evidence source.
+
+    Manifest analysis and supplied-SBOM import must agree byte-for-byte here.
+    A divergence would silently fork the graph into two identities for the
+    same package version.
+    """
+
+    if not isinstance(package, Entity):
+        raise TypeError("package must be an Entity")
+    if package.kind != "package":
+        raise ValueError("package version entities require a package entity")
+    if not isinstance(version, str):
+        raise TypeError("package version must be a string")
+    if (
+        not version
+        or version != version.strip()
+        or any(
+            character.isspace() or not character.isprintable()
+            for character in version
+        )
+        or len(version.encode("utf-8")) > 512
+    ):
+        raise ValueError("package version must be non-empty canonical bounded text")
+    purl = package.properties.get("purl")
+    if not isinstance(purl, str) or not purl.startswith("pkg:"):
+        raise ValueError("package entity must carry a canonical package URL")
+    if package.key != purl:
+        raise ValueError("package entity key must match its canonical package URL")
+    if (
+        purl != purl.strip()
+        or "\x00" in purl
+        or any(character.isspace() for character in purl)
+        or len(purl.encode("utf-8")) > 2_048
+    ):
+        raise ValueError("package entity carries a malformed package URL")
+    versioned_purl = _versioned_package_purl(purl, version)
     return Entity(
         kind="package-version",
         key=versioned_purl,
@@ -271,6 +304,26 @@ def _package_version_entity(package: Entity, version: str) -> Entity:
             "version": version,
         },
     )
+
+
+def _versioned_package_purl(purl: str, version: str) -> str:
+    path_and_query, fragment_separator, fragment = purl.partition("#")
+    path, query_separator, query = path_and_query.partition("?")
+    slash = path.rfind("/")
+    if (
+        slash < 4
+        or slash == len(path) - 1
+        or path.find("@", slash + 1) >= 0
+        or (query_separator and not query)
+        or (fragment_separator and not fragment)
+    ):
+        raise ValueError("package entity carries a malformed or versioned package URL")
+    versioned = f"{path}@{quote(version, safe='._~-')}"
+    if query_separator:
+        versioned = f"{versioned}?{query}"
+    if fragment_separator:
+        versioned = f"{versioned}#{fragment}"
+    return versioned
 
 
 def _script_entity(
@@ -309,4 +362,5 @@ __all__ = [
     "ECOSYSTEM_GRAPH_SCHEMA",
     "EcosystemGraphResult",
     "normalise_ecosystem_graph",
+    "package_version_entity",
 ]

@@ -18,10 +18,12 @@ from resurgam.cli import (
     explore,
     finding,
     graph,
+    investigate,
     observe,
     reconstruct,
     report,
     sandbox,
+    sbom,
     verify,
 )
 from resurgam.cli.common import (
@@ -52,7 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
     artifact.configure(subparsers)
     graph.configure(subparsers)
     finding.configure(subparsers)
+    investigate.configure(subparsers)
     agent.configure(subparsers)
+    sbom.configure(subparsers)
     dashboard.configure(subparsers)
 
     observe_parser = subparsers.add_parser(
@@ -113,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     reconstruct_parser = subparsers.add_parser(
         "reconstruct",
-        help="Synthesize an evidence-backed Python replacement.",
+        help="Synthesize a probe-verified Python replacement.",
     )
     reconstruct_parser.add_argument(
         "target",

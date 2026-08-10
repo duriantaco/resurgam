@@ -30,7 +30,6 @@ from resurgam.dashboard.repository import (
 )
 from resurgam.intelligence import CaseStore
 
-
 API_PREFIX = "/api/v1/cases/"
 MAX_API_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_STATIC_FILE_BYTES = 8 * 1024 * 1024
@@ -244,6 +243,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             result = self.server.repository.subject_dossier(segments[1])
             self._json_response(result, include_body=include_body)
             return
+        if endpoint == "investigation":
+            if query:
+                raise DashboardQueryError(
+                    "unexpected_query",
+                    "investigation report does not accept query parameters",
+                )
+            result = self.server.repository.investigation()
+            self._json_response(result, include_body=include_body)
+            return
         if "/" in endpoint or endpoint not in _KNOWN_QUERY_KEYS:
             raise DashboardQueryError(
                 "route_not_found",
@@ -289,7 +297,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             result = repository.tool_runs(page)
         else:
             focus = parameters.get("focus")
-            depth_default = 1 if focus is not None else 0
+            depth_default = 0
+            if focus is not None:
+                depth_default = 1
             depth = _integer_parameter(
                 parameters.get("depth"),
                 name="depth",
@@ -328,9 +338,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         operation = segments[-1]
         paged = operation != "decompilation"
+        allowed_parameters = frozenset()
+        if paged:
+            allowed_parameters = frozenset({"offset", "limit"})
         parameters = _query_parameters(
             query,
-            allowed=frozenset({"offset", "limit"}) if paged else frozenset(),
+            allowed=allowed_parameters,
         )
         offset = _integer_parameter(
             parameters.get("offset"),
@@ -555,7 +568,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
 
 def _resolve_assets_root(value: Path | None) -> Path:
-    root = value if value is not None else Path(__file__).with_name("assets")
+    root = Path(__file__).with_name("assets")
+    if value is not None:
+        root = value
     try:
         status = root.lstat()
     except FileNotFoundError:

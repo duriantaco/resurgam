@@ -5,17 +5,27 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from resurgam.intelligence.collectors.base import Collector
+from resurgam.intelligence.collectors.certificate_transparency import (
+    CertificateTransparencyCollector,
+)
 from resurgam.intelligence.collectors.dns import DNSCollector
 from resurgam.intelligence.collectors.github import GitHubReleaseCollector
-from resurgam.intelligence.collectors.osv import OSVVulnerabilityCollector
+from resurgam.intelligence.collectors.osv import (
+    OSVPackageCollector,
+    OSVVulnerabilityCollector,
+)
 from resurgam.intelligence.collectors.web_surface import WebSurfaceCollector
 
-
 _ALIASES = {
+    "certificate-transparency": "certificate-transparency",
+    "ct": "certificate-transparency",
+    "certificate.transparency-crtsh": "certificate-transparency",
     "dns": "dns",
     "dns.system-resolver": "dns",
     "osv": "osv",
     "vulnerability.osv": "osv",
+    "osv-package": "osv-package",
+    "vulnerability.osv-package": "osv-package",
     "github-releases": "github-releases",
     "release.github": "github-releases",
     "web-surface": "web-surface",
@@ -24,7 +34,14 @@ _ALIASES = {
 
 
 def collector_names() -> tuple[str, ...]:
-    return ("dns", "github-releases", "osv", "web-surface")
+    return (
+        "certificate-transparency",
+        "dns",
+        "github-releases",
+        "osv",
+        "osv-package",
+        "web-surface",
+    )
 
 
 def select_collectors(
@@ -41,6 +58,11 @@ def select_collectors(
     if names == ("auto",):
         # Keep direct target contact opt-in. WebSurfaceCollector is compatible
         # with domain seeds, but it sends an HTTPS request to the target.
+        # Keep scope expansion opt-in too. CertificateTransparencyCollector
+        # contacts no target, but one query can add thousands of candidate
+        # names to the case graph, so the analyst chooses that scope. The same
+        # applies to OSVPackageCollector: one artifact can carry hundreds of
+        # package entities, and each is a separate upstream query.
         collectors: tuple[Collector, ...] = (
             DNSCollector(),
             GitHubReleaseCollector(token=github_token),
@@ -64,10 +86,14 @@ def select_collectors(
             if name in seen:
                 continue
             seen.add(name)
-            if name == "dns":
+            if name == "certificate-transparency":
+                materialized.append(CertificateTransparencyCollector())
+            elif name == "dns":
                 materialized.append(DNSCollector())
             elif name == "osv":
                 materialized.append(OSVVulnerabilityCollector())
+            elif name == "osv-package":
+                materialized.append(OSVPackageCollector())
             elif name == "web-surface":
                 materialized.append(WebSurfaceCollector())
             else:

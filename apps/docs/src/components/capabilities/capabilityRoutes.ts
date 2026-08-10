@@ -1,4 +1,5 @@
 export type CapabilityDepth =
+  | "investigation-control"
   | "public-surface"
   | "published-metadata"
   | "manifest-semantics"
@@ -28,6 +29,23 @@ export interface CapabilityRoute {
  */
 export const capabilityRoutes: readonly CapabilityRoute[] = [
   {
+    id: "investigation",
+    subject: "Existing investigation case",
+    acceptedInput: "A local case, an optional target subject, and an analyst goal",
+    depth: "investigation-control",
+    depthLabel: "Plan + bounded next actions",
+    state: "Partial",
+    outputs: [
+      "A deterministic projection of completed, partial, failed, unavailable, and currently unhandled capabilities for the scoped case or target",
+      "Registry-backed next steps with provider/contact metadata and an exact plan digest; approved registered collector work can run from the CLI",
+    ],
+    gaps: [
+      "Not yet one automatic profile/decompose/analyse/re-plan workflow; analyser, comparison, reconstruction, and model-selected execution remain outside the collector-only harness",
+    ],
+    command: "resurgam investigate report --case CASE",
+    docsPath: "/docs/investigation",
+  },
+  {
     id: "website",
     subject: "Website",
     acceptedInput: "One authorised public domain",
@@ -43,6 +61,24 @@ export const capabilityRoutes: readonly CapabilityRoute[] = [
     ],
     command:
       "resurgam collect domain example.org --case CASE --collector dns --collector web-surface",
+    docsPath: "/docs/technical-osint",
+  },
+  {
+    id: "certificate-history",
+    subject: "Certificate history / candidate names",
+    acceptedInput: "One authorised public domain",
+    depth: "public-surface",
+    depthLabel: "Passive log-derived candidates",
+    state: "Current",
+    outputs: [
+      "Bounded apex and wildcard crt.sh results merged into certificate-log-entry, issuing-authority, and canonical domain records",
+      "Certificate-to-name, issuer, and proper-subdomain relationships without resolving or contacting the target domain",
+    ],
+    gaps: [
+      "Logged issuance is not current existence, reachability, ownership, deployment, or runtime use; the result can expand into many candidate names",
+    ],
+    command:
+      "resurgam collect domain example.org --case CASE --collector certificate-transparency",
     docsPath: "/docs/technical-osint",
   },
   {
@@ -150,6 +186,23 @@ export const capabilityRoutes: readonly CapabilityRoute[] = [
     ],
     command: "resurgam artifact analyse ./package.whl --case CASE",
     docsPath: "/docs/artifact-analysis",
+  },
+  {
+    id: "sbom",
+    subject: "Software bill of materials",
+    acceptedInput: "Supplied CycloneDX 1.4–1.6 JSON, or package facts already in a case",
+    depth: "manifest-semantics",
+    depthLabel: "Interchange, not discovery",
+    state: "Current",
+    outputs: [
+      "Deterministic CycloneDX 1.6 export of recorded package/package-version identities, dependency edges, observation links, and coverage annotations",
+      "Bounded CycloneDX import whose Package URL and dependency claims remain attributed supplied assertions",
+    ],
+    gaps: [
+      "No installed-file discovery, package-hash verification, VEX decision, complete artifact inventory, reachability, or vulnerability applicability conclusion",
+    ],
+    command: "resurgam sbom export --case CASE --output case.cdx.json",
+    docsPath: "/docs/sbom",
   },
   {
     id: "native",

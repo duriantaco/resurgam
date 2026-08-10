@@ -10,7 +10,7 @@ const sidebars: SidebarsConfig = {
         "index",
         {
           type: "link",
-          label: "Interactive release + OSINT replays",
+          label: "Interactive investigation replays",
           href: "/demo",
         },
         "getting-started",
@@ -24,7 +24,9 @@ const sidebars: SidebarsConfig = {
       items: [
         "artifact-analysis",
         "release-comparison",
+        "sbom",
         "technical-osint",
+        "investigation",
         "reconstruction",
         "dashboard",
       ],

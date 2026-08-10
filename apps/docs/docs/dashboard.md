@@ -32,13 +32,14 @@ serves packaged assets plus allowlisted `GET` endpoints. The browser consumes
 the token from the URL fragment, removes it from browser history, and retains
 it only in memory.
 
-## Six views
+## Seven views
 
 | View | Question it answers |
 | --- | --- |
 | Overview | What is in this case, by count and type, including subjects, claims, and coverage states? |
 | Graph | Which entity snapshots are connected, and what does the evidence history say about the stable subject behind a selected node? |
-| Artifacts | What bytes and analysis results are attached, which npm/Python, container, or mobile metadata was recovered, which gaps remain, and which tools ran? |
+| Investigation | What goal and policy bound the current plan, what is complete, what is ready or retryable, what is blocked/unavailable/unsupported, and which exact capability calls come next? |
+| Artifacts | What bytes and analysis results are attached, which npm/Python, container, or mobile metadata was recovered, which infrastructure leads connect outward, which gaps remain, and which tools ran? |
 | Release comparisons | Which fields changed between two exact analysed artifacts, what evidence supports each delta, and which coverage or verification gates remain unknown? |
 | Findings | Which analyst or collector claims exist, with what state and evidence? |
 | Evidence | Which observations and immutable tool receipts support the graph? |
@@ -51,6 +52,49 @@ security-evidence state and missing-analysis gaps. Native/Ghidra cases can
 additionally browse manifest-verified functions, imports, strings, call edges,
 decompilation, CFG blocks, and p-code. Documents are paged and bounded;
 decompilation is capped.
+
+The **Investigation** view is the control-plane readout. It projects the
+current request, case or subject target, contact policy, step budgets,
+compatible completed coverage, explicit unknowns, and registry-bound next
+actions. Each action names the provider, exact tool/version/mode, risk class,
+approval requirement, fixed limits/scope, command, and call fingerprint. The
+request and plan digests make it clear which approved question and case
+snapshot the queue belongs to. A partial fixed-profile result is shown as
+blocked instead of being proposed forever; transient failures can be shown as
+retryable up to their registered attempt bound. Unsupported package forms,
+missing providers, policy omissions, and entity kinds with no route remain
+visible rather than being presented as clean results.
+
+This view cannot run the queue. Use `resurgam investigate plan`, then invoke
+`resurgam investigate run --plan-digest DIGEST` while repeating the exact goal,
+target, allowlists, policy, and plan-budget flags; add the required network
+permission only after review. An action card's collector command is review
+metadata, while analyser commands are deferred work—it is not a substitute for
+the coordinator's digest-gated run. There is deliberately no browser execution
+API.
+
+When a supported native string or iOS ATS declaration contains a canonical
+public-looking URL/domain, the artifact card adds **Recovered infrastructure**.
+Known local/reserved forms are rejected, but this does not prove public DNS
+delegation. Each row shows the recovered value, exact source type/location,
+candidate status, collection coverage, uncertainty, a copyable DNS-only
+`artifact pivot-plan` command, and up to 16 connected
+domain/IP/web-service/TLS-certificate records. The local API
+projection strips URL user information, query strings, and fragments before a
+value reaches the browser. It retains the URL path, which can itself contain
+sensitive identifiers. The panel does not expose raw analyser documents or
+graph properties, but this sanitisation is not a promise that displayed case
+data is non-sensitive.
+
+The panel is intentionally read-only. Run the suggested plan in the CLI,
+inspect its risk and limits, approve the exact digest with `artifact pivot-run`,
+then refresh the dashboard. The Artifact card can display any matching
+domain-capability coverage, including a legacy standalone collection; inspect
+its status, timestamps, and gaps to see what that record declared. Run
+`artifact pivot-plan` to see whether exact fingerprints make the current pivot
+profile satisfied, retryable, or blocked. It does not prove the artifact used
+that endpoint, that results were returned, or that an observed CDN address is
+the private backend.
 
 The package summary reports what npm/Python metadata declared. It does not
 assert that a dependency or framework ran, was deployed, or is vulnerable.
@@ -130,6 +174,8 @@ analysis files, but displayed semantic data may still be sensitive.
 Do not put the dashboard behind a proxy or tunnel and do not expose it on a
 network. GitHub Pages publishes only the separate static documentation app; it
 never receives a case database, launch token, artifact, or dashboard API.
+Recovered paths and other projected facts remain inside the local,
+token-bound dashboard unless the operator deliberately exports or shares them.
 
 ## Read-only means read-only
 

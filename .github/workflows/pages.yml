@@ -59,6 +59,8 @@ jobs:
           test -s build/docs/getting-started.html
           test -s build/docs/artifact-analysis.html
           test -s build/docs/release-comparison.html
+          test -s build/docs/sbom.html
+          test -s build/docs/investigation.html
           test -s build/.nojekyll
           test -n "$(find build/assets -type f -name '*.js' -print -quit)"
           test -n "$(find build/assets -type f -name '*.css' -print -quit)"

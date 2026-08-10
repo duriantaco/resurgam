@@ -8,19 +8,19 @@ import styles from "./index.module.css";
 
 const surfaces = [
   {
-    eyebrow: "Evidence",
-    title: "Cases, not loose output",
-    body: "Keep supplied bytes, public-source responses, observations, findings, tool receipts, and graph relationships together.",
+    eyebrow: "Start from shipped bytes",
+    title: "Map what the software contains",
+    body: "Identify and decompose an authorised artifact, route the applicable package, mobile, container, native, or Ghidra analysis, and keep the result attached to the exact bytes.",
   },
   {
-    eyebrow: "Reverse engineering",
-    title: "Typed artifact analysis",
-    body: "Identify and safely decompose supported containers, plan applicable tools, and retain bounded results with provenance.",
+    eyebrow: "Follow technical leads",
+    title: "Connect internals to external context",
+    body: "Move from packages, versions, URLs, domains, repositories, and vulnerability identifiers found during analysis to bounded public technical context without inventing deployment or runtime joins.",
   },
   {
-    eyebrow: "Reconstruction",
-    title: "Verify behaviour",
-    body: "For a narrow deterministic JSON CLI, generate a Python replacement and compare it with the original over executed cases.",
+    eyebrow: "Investigation control",
+    title: "See what to inspect next",
+    body: "Scope a target and goal, review completed, blocked, and unavailable capabilities, approve the exact allowed actions, and retain the remaining work as part of the case.",
   },
 ] as const;
 
@@ -29,19 +29,23 @@ export default function Home(): ReactNode {
 
   return (
     <Layout
-      title="Technical OSINT and reverse engineering"
-      description="A local workbench for authorised technical OSINT, artifact reverse engineering, and verified reconstruction."
+      title="Automated reverse engineering and technical reconnaissance"
+      description="A local platform that coordinates bounded specialist tools for authorised software investigations."
     >
       <main>
         <section className={styles.hero}>
           <div className={styles.heroInner}>
             <div className={styles.heroCopy}>
-              <p className={styles.kicker}>Case-based technical investigation</p>
-              <Heading as="h1">Investigate software with evidence attached.</Heading>
+              <p className={styles.kicker}>
+                Automated reverse engineering and technical reconnaissance
+              </p>
+              <Heading as="h1">Understand unfamiliar software across layers.</Heading>
               <p className={styles.lede}>
-                Resurgam is a local workbench for authorised technical OSINT,
-                artifact reverse engineering, and narrow behaviourally verified
-                software reconstruction.
+                Give Resurgam authorised software bytes or a technical lead. It
+                inventories what is there, selects bounded specialist tools,
+                connects discoveries across code, packages, infrastructure,
+                vulnerabilities, and releases, and shows the next reviewable
+                action.
               </p>
               <div className={styles.actions}>
                 <a className="button button--primary button--lg" href="#capabilities">
@@ -51,7 +55,7 @@ export default function Home(): ReactNode {
                   className="button button--secondary button--lg"
                   to="/demo"
                 >
-                  Explore the release + OSINT replays
+                  Explore real investigation replays
                 </Link>
               </div>
             </div>
@@ -73,12 +77,12 @@ export default function Home(): ReactNode {
           <div className={styles.sectionIntro}>
             <p className={styles.kicker}>What it is for</p>
             <Heading as="h2" id="surfaces-heading">
-              Turn software and technical leads into a cited case.
+              Turn software and technical leads into one navigable case.
             </Heading>
             <p>
-              Preserve exact evidence, route bounded analysis, inspect the
-              provenance graph, and decide the next experiment without
-              pretending a lead is proof.
+              Start from one scoped target and question, route bounded
+              analysis, inspect the connected software map, and decide the
+              next action without mistaking a candidate lead for a conclusion.
             </p>
           </div>
           <div className={styles.grid}>
@@ -102,9 +106,12 @@ export default function Home(): ReactNode {
           <p>
             Resurgam is not currently an arbitrary website crawler, network
             scanner, malware sandbox, automatic artifact-to-CVE applicability
-            engine, or zero-day detector. Case-bound reconstruction is planning
-            only; the executable reconstruction engine remains a separate,
-            narrow workflow.
+            engine, or zero-day detector. The deterministic investigation
+            harness can plan and run registered collector work. Analyser
+            execution remains deferred, and artifact pivots retain their
+            dedicated digest-approval flow even though both paths share one
+            immutable capability contract. The executable reconstruction engine
+            remains a separate, narrow workflow.
           </p>
           <Link to="/docs">Read what Resurgam is and is not →</Link>
         </section>

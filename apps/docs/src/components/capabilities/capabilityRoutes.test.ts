@@ -4,13 +4,16 @@ import { capabilityRoutes } from "./capabilityRoutes";
 describe("public capability contract", () => {
   it("separates every advertised subject from its accepted evidence input", () => {
     expect(capabilityRoutes.map((route) => route.subject)).toEqual([
+      "Existing investigation case",
       "Website",
+      "Certificate history / candidate names",
       "Live server",
       "Frontend / source tree",
       "GitHub project",
       "CVE / GHSA",
       "npm package",
       "Python package",
+      "Software bill of materials",
       "Native executable",
       "Mobile app",
       "Container image",
@@ -43,6 +46,24 @@ describe("public capability contract", () => {
       /requires-python.*entry points.*control records/i,
     );
     expect(python?.gaps.join(" ")).toMatch(/no package import.*runtime trace/i);
+  });
+
+  it("shows the implemented coordination and interchange routes without overstating them", () => {
+    const investigation = capabilityRoutes.find(
+      (route) => route.id === "investigation",
+    );
+    const certificateHistory = capabilityRoutes.find(
+      (route) => route.id === "certificate-history",
+    );
+    const sbom = capabilityRoutes.find((route) => route.id === "sbom");
+
+    expect(investigation?.state).toBe("Partial");
+    expect(investigation?.outputs.join(" ")).toMatch(/next steps.*plan digest/i);
+    expect(investigation?.gaps.join(" ")).toMatch(/not yet one automatic/i);
+    expect(certificateHistory?.outputs.join(" ")).toMatch(/crt\.sh.*domain/i);
+    expect(certificateHistory?.gaps.join(" ")).toMatch(/issuance is not/i);
+    expect(sbom?.state).toBe("Current");
+    expect(sbom?.gaps.join(" ")).toMatch(/no installed-file discovery/i);
   });
 
   it("separates bounded mobile and container semantics from generic firmware bytes", () => {

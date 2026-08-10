@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "resurgam"
 dynamic = ["version"]
-description = "Technical OSINT, reverse engineering, and verified reconstruction"
+description = "Automated reverse engineering and technical reconnaissance"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -16,6 +16,9 @@ keywords = [
   "technical-intelligence",
   "reverse-engineering",
   "artifact-analysis",
+  "binary-analysis",
+  "software-knowledge-graph",
+  "software-supply-chain",
   "vulnerability-intelligence",
   "differential-testing",
   "program-synthesis",
@@ -37,9 +40,16 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.urls]
+Homepage = "https://duriantaco.github.io/resurgam/"
+Documentation = "https://duriantaco.github.io/resurgam/docs/"
+Repository = "https://github.com/duriantaco/resurgam"
+Issues = "https://github.com/duriantaco/resurgam/issues"
+
 [project.optional-dependencies]
 dev = [
   "build==1.5.0",
+  "pytest==9.0.2",
   "ruff==0.15.6",
   "twine==6.2.0",
 ]
@@ -72,3 +82,8 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+filterwarnings = ["error"]
+pythonpath = ["."]
+testpaths = ["tests"]

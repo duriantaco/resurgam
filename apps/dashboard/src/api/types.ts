@@ -35,6 +35,147 @@ export interface CaseResponse {
   readonly case: CaseSummary;
 }
 
+export type InvestigationCapabilityStatus =
+  | "absent"
+  | "complete"
+  | "failed"
+  | "not-applicable"
+  | "partial"
+  | "unavailable"
+  | "unknown";
+
+export interface InvestigationCapability {
+  readonly subject_id: string;
+  readonly subject_kind: string;
+  readonly subject_key: string;
+  readonly capability: string;
+  readonly status: InvestigationCapabilityStatus;
+  readonly provider: string;
+  readonly provider_kind: "collector" | "analyzer" | "unknown";
+  readonly network_required: boolean;
+  readonly disposition: string | null;
+  readonly retry_policy: string | null;
+  readonly attempts: number;
+  readonly definition_sha256: string | null;
+  readonly blocked_reason: string | null;
+  readonly last_finished_at: string | null;
+  readonly temporal_basis: string | null;
+  readonly command: string | null;
+  readonly coverage_ids: readonly string[];
+  readonly gaps: readonly string[];
+}
+
+export interface InvestigationAnswer {
+  readonly subject_id: string;
+  readonly subject_kind: string;
+  readonly subject_key: string;
+  readonly capability: string;
+  readonly coverage_ids: readonly string[];
+}
+
+export interface InvestigationAction extends InvestigationCapability {
+  readonly ordinal: number;
+  readonly reason: string;
+  readonly risk_class: string | null;
+  readonly tool_name: string;
+  readonly tool_version: string;
+  readonly mode: string;
+  readonly approval_required: boolean;
+  readonly execution_sha256: string | null;
+  readonly limits: string | null;
+  readonly scope: string | null;
+}
+
+export interface InvestigationResponse {
+  readonly schema_version: "resurgam.dashboard.investigation.v1";
+  readonly case_slug: string;
+  readonly target: {
+    readonly scope: "case" | "subject";
+    readonly label: string;
+    readonly subject_id: string | null;
+    readonly subject_kind: string | null;
+    readonly subject_key: string | null;
+    readonly entity_counts: Readonly<Record<string, number>>;
+    readonly entity_kinds_omitted: number;
+  };
+  readonly goal: string;
+  readonly policy: {
+    readonly network_policy: string;
+    readonly allow_active: boolean;
+    readonly max_steps: number;
+    readonly max_network_steps: number;
+    readonly allowed_capabilities: readonly string[];
+    readonly allowed_providers: readonly string[];
+    readonly allowed_provider_kinds: readonly string[];
+    readonly allowed_risk_classes: readonly string[];
+  };
+  readonly summary: {
+    readonly routed_subjects: number;
+    readonly fully_covered_subjects: number;
+    readonly coverage_records: number;
+    readonly answered_capabilities: number;
+    readonly open_capabilities: number;
+    readonly failed_capabilities: number;
+    readonly unavailable_capabilities: number;
+    readonly blocked_capabilities: number;
+    readonly unsupported_capabilities: number;
+    readonly unrouted_kinds: number;
+    readonly recorded_gaps: number;
+    readonly next_actions: number;
+  };
+  readonly questions: {
+    readonly answered: readonly InvestigationAnswer[];
+    readonly open: readonly InvestigationCapability[];
+    readonly failed: readonly InvestigationCapability[];
+    readonly unavailable: readonly (InvestigationCapability & { readonly note: string | null })[];
+    readonly blocked: readonly (InvestigationCapability & { readonly note: string | null })[];
+    readonly unsupported: readonly InvestigationCapability[];
+    readonly unrouted: readonly {
+      readonly kind: string;
+      readonly entity_count: number;
+      readonly subject_count: number;
+      readonly note: string | null;
+    }[];
+    readonly recorded_gaps: readonly {
+      readonly subject_id: string;
+      readonly capability: string;
+      readonly status: string;
+      readonly coverage_ids: readonly string[];
+      readonly gap: string;
+    }[];
+  };
+  readonly next_actions: {
+    readonly planner: string | null;
+    readonly planner_version: string | null;
+    readonly request_digest: string | null;
+    readonly omitted_by_policy: number;
+    readonly omitted_by_planner: number;
+    readonly omitted_by_budget: number;
+    readonly steps: readonly InvestigationAction[];
+  };
+  readonly provenance: {
+    readonly graph_sha256: string | null;
+    readonly ledger_digest: string | null;
+    readonly coverage_sha256: string | null;
+    readonly plan_digest: string | null;
+  };
+  readonly truncated: Readonly<
+    Record<
+      | "answered"
+      | "open"
+      | "failed"
+      | "unavailable"
+      | "blocked"
+      | "unsupported"
+      | "unrouted"
+      | "recorded_gaps"
+      | "next_actions"
+      | "entity_kinds",
+      boolean
+    >
+  >;
+}
+
 export interface PageMetadata {
   readonly limit: number;
   readonly returned: number;
@@ -202,6 +343,65 @@ export interface FindingRecord {
   readonly details_truncated: boolean;
 }
 
+export type InfrastructureLeadKind = "domain" | "url";
+export type InfrastructureLeadStatus = "candidate";
+export type InfrastructureCollectionState = "not-recorded" | "recorded" | "unknown";
+export type InfrastructureSourceState = "available" | "not-analyzed" | "unsupported";
+export type InfrastructureLinkKind = "ip" | "web-service" | "tls-certificate";
+export type InfrastructureLinkPredicate = "resolves-to" | "exposes" | "presents-certificate";
+
+export interface InfrastructureLeadSource {
+  readonly label: string;
+  readonly location: string;
+}
+
+export interface InfrastructureLink {
+  readonly id: string;
+  readonly kind: InfrastructureLinkKind;
+  readonly label: string;
+  readonly predicate: InfrastructureLinkPredicate;
+}
+
+export interface InfrastructureCoverageRecord {
+  readonly id: string;
+  readonly capability: string;
+  readonly status: SubjectCoverageStatus;
+  readonly started_at: string;
+  readonly finished_at: string;
+  readonly evidence_count: number;
+  readonly gaps: readonly string[];
+  readonly gaps_omitted: number;
+}
+
+export interface InfrastructureCollectionSummary {
+  readonly state: InfrastructureCollectionState;
+  readonly records: readonly InfrastructureCoverageRecord[];
+  readonly records_omitted: number;
+  readonly truncated: boolean;
+  readonly gaps: readonly string[];
+}
+
+export interface RecoveredInfrastructureLead {
+  readonly id: string;
+  readonly kind: InfrastructureLeadKind;
+  readonly value: string;
+  readonly status: InfrastructureLeadStatus;
+  readonly source: InfrastructureLeadSource;
+  readonly uncertainty: string;
+  readonly collection: InfrastructureCollectionSummary;
+  readonly links: readonly InfrastructureLink[];
+  readonly links_omitted: number;
+}
+
+export interface RecoveredInfrastructureSummary {
+  readonly leads: readonly RecoveredInfrastructureLead[];
+  readonly omitted: number;
+  readonly truncated: boolean;
+  readonly source_state: InfrastructureSourceState;
+  readonly gaps: readonly string[];
+  readonly planned_command: string | null;
+}
+
 export interface ArtifactRecord {
   readonly id: string;
   readonly kind: "artifact";
@@ -211,6 +411,7 @@ export interface ArtifactRecord {
   readonly size: number | null;
   readonly format: string | null;
   readonly architecture: string | null;
+  readonly infrastructure: RecoveredInfrastructureSummary;
 }
 
 export interface AnalysisRecord {

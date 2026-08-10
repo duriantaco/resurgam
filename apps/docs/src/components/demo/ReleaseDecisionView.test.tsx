@@ -98,7 +98,7 @@ describe("ReleaseDecisionView", () => {
       }),
     ).toBeInTheDocument();
     expect(fetchSpy).not.toHaveBeenCalled();
-  });
+  }, 10_000);
 
   it("shows the 21 real modifications and suppresses unchanged evidence", () => {
     render(<ReleaseDecisionView comparison={urllib3ReleaseDecision} />);

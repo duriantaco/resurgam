@@ -17,6 +17,10 @@ from resurgam.intelligence.operations import (
     list_case_artifacts,
     plan_case_artifact_analysis,
 )
+from resurgam.intelligence.pivot_operations import (
+    execute_case_artifact_pivots,
+    plan_case_artifact_pivots,
+)
 from resurgam.sandbox.config import DEFAULT_GHIDRA_IMAGE, DEFAULT_SANDBOX_IMAGE
 
 
@@ -169,6 +173,33 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
     _add_case_arguments(plan)
     plan.set_defaults(handler=run)
 
+    pivot_plan = commands.add_parser(
+        "pivot-plan",
+        help=(
+            "Recover public-looking URL/domain leads and plan bounded "
+            "infrastructure collection without contacting them."
+        ),
+    )
+    pivot_plan.add_argument("reference")
+    _add_pivot_collectors(pivot_plan)
+    _add_case_arguments(pivot_plan)
+    pivot_plan.set_defaults(handler=run)
+
+    pivot_run = commands.add_parser(
+        "pivot-run",
+        help=("Recompute and execute an exact approved artifact-infrastructure plan."),
+    )
+    pivot_run.add_argument("reference")
+    pivot_run.add_argument(
+        "--approve-plan",
+        required=True,
+        metavar="SHA256",
+        help="Exact digest printed by pivot-plan; stale plans are rejected.",
+    )
+    _add_pivot_collectors(pivot_run)
+    _add_case_arguments(pivot_run)
+    pivot_run.set_defaults(handler=run)
+
 
 def run(args: argparse.Namespace) -> int:
     if getattr(args, "max_size_mib", 1) < 1:
@@ -227,6 +258,19 @@ def run(args: argparse.Namespace) -> int:
                     max_expansion_ratio=args.max_ratio,
                     timeout_seconds=args.decomposition_timeout,
                 ),
+            )
+        elif args.artifact_command == "pivot-plan":
+            result = plan_case_artifact_pivots(
+                case,
+                args.reference,
+                collectors=_pivot_collectors(args),
+            )
+        elif args.artifact_command == "pivot-run":
+            result = execute_case_artifact_pivots(
+                case,
+                args.reference,
+                approved_plan_sha256=args.approve_plan,
+                collectors=_pivot_collectors(args),
             )
         else:
             result = plan_case_artifact_analysis(
@@ -294,14 +338,10 @@ def run(args: argparse.Namespace) -> int:
                 first_image = images[0]
                 references = first_image.get("references", ())
                 platform = first_image.get("platform", {})
-                print(
-                    "Image:       "
-                    + str(
-                        references[0]
-                        if references
-                        else first_image.get("image_digest") or "unlabelled"
-                    )
-                )
+                image_reference = first_image.get("image_digest") or "unlabelled"
+                if references:
+                    image_reference = references[0]
+                print("Image:       " + str(image_reference))
                 print(
                     "Platform:    "
                     + (
@@ -396,10 +436,10 @@ def run(args: argparse.Namespace) -> int:
             )
             for gap in dimension["gaps"]:
                 print(f"  Gap:       {gap}")
-        print(
-            "Verification: "
-            + ("not run" if properties.get("verification") is None else "recorded")
-        )
+        verification_status = "recorded"
+        if properties.get("verification") is None:
+            verification_status = "not run"
+        print("Verification: " + verification_status)
         print(f"Evidence:    {result['raw_path']}")
     elif args.artifact_command == "decompose":
         receipt = result["receipt"]
@@ -414,6 +454,119 @@ def run(args: argparse.Namespace) -> int:
             print(f"Skipped:     {receipt['counts']['members_skipped']}")
         if receipt["stop_reason"] is not None:
             print(f"Stop reason: {receipt['stop_reason']}")
+    elif args.artifact_command == "pivot-plan":
+        plan = result["plan"]
+        indicators = result["indicators"]
+        candidates = indicators["candidates"]
+        indicator_counts = indicators["counts"]
+        truncated = indicators["truncated"] is True
+        extraction_status = "bounded — no truncation recorded"
+        if truncated:
+            extraction_status = "partial — configured bounds omitted input"
+        print(f"Artifact:    sha256:{result['artifact']['properties']['sha256']}")
+        print(f"Extraction:  {extraction_status}")
+        print(
+            "Sources:     "
+            f"{indicator_counts['sources_examined']}/"
+            f"{indicator_counts['linked_sources']} examined; "
+            f"{indicator_counts['sources_omitted']} omitted; "
+            f"{indicator_counts['sources_rejected']} rejected"
+        )
+        print(
+            "Values:      "
+            f"{indicator_counts['values_omitted']} omitted; "
+            f"{indicator_counts['values_rejected']} rejected"
+        )
+        print(
+            f"Candidates:  {len(candidates)} retained; "
+            f"{indicator_counts['candidates_omitted']} omitted"
+        )
+        if truncated:
+            print(
+                "Warning:     the action plan covers only the retained "
+                "candidate projection"
+            )
+        print(f"Actions:     {len(plan['actions'])}")
+        for envelope in plan["actions"]:
+            action = envelope["action"]
+            approval = "bounded"
+            if action["approval_required"]:
+                approval = "approval required"
+            print(
+                f"  [{action['ordinal']}] {action['collector']} "
+                f"{action['target_key']} ({action['risk_class']}; {approval})"
+            )
+            scope = action["scope"]
+            print(
+                f"      Source:  {scope['source_basis']} @ "
+                f"{scope['source_location']}"
+            )
+            print(
+                f"      Contact: {_pivot_contact_summary(action['collector'], scope['contact'])}"
+            )
+            print("      Limits:")
+            for limit in _pivot_limit_lines(action):
+                print(f"        {limit}")
+        posture = result.get(
+            "coverage_posture",
+            {
+                "satisfied": [],
+                "retryable": [],
+                "blocked": [],
+                "unavailable": [],
+                "not_applicable": [],
+            },
+        )
+        for label, key in (
+            ("Satisfied", "satisfied"),
+            ("Retryable", "retryable"),
+            ("Blocked", "blocked"),
+            ("Unavailable", "unavailable"),
+            ("Not applicable", "not_applicable"),
+        ):
+            records = posture[key]
+            if not records:
+                continue
+            print(f"{label + ':':<12} {len(records)}")
+            for record in records:
+                print(
+                    f"  [{record['status']}] {record['collector']} "
+                    f"{record['target_key']} ({record['attempts']}/"
+                    f"{record['max_attempts']} attempts)"
+                )
+                print(f"      Why: {record['reason']}")
+                for gap in record["gaps"]:
+                    print(f"      Gap: {gap}")
+        print(f"Plan:        sha256:{result['plan_sha256']}")
+        if plan["actions"]:
+            print(
+                "Next:        pass this exact digest to artifact pivot-run --approve-plan"
+            )
+        elif any(
+            posture[key]
+            for key in ("blocked", "unavailable", "not_applicable")
+        ):
+            print(
+                "Next:        no actionable call remains; review the "
+                "non-satisfied posture above"
+            )
+        else:
+            print("Next:        no uncollected actions remain for this selection")
+    elif args.artifact_command == "pivot-run":
+        print(f"Plan:        sha256:{result['plan_sha256']}")
+        print(f"Succeeded:   {result['actions_executed']}")
+        print(f"Failed:      {result.get('actions_failed', 0)}")
+        for outcome in result.get("outcomes", ()):
+            if outcome["status"] == "failed":
+                print(f"  Failure:   {outcome['detail']}")
+        for receipt in result["collections"]:
+            counts = receipt["counts"]
+            print(
+                f"{receipt['collector']}: "
+                f"{counts['entities']} entities, "
+                f"{counts['relationships']} relationships, "
+                f"{counts['coverage']} coverage records"
+            )
     else:
         plan = result["plan"]
         print(f"Status:   {plan['status']}")
@@ -431,6 +584,50 @@ def _add_case_arguments(parser: argparse.ArgumentParser) -> None:
         default=Path(".resurgam"),
     )
     parser.add_argument("--json", action="store_true")
+
+
+def _add_pivot_collectors(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--collector",
+        action="append",
+        choices=("dns", "web-surface"),
+        help=(
+            "Bounded collector to plan or run; repeat to combine. Defaults to "
+            "DNS only. web-surface directly contacts the target HTTPS root."
+        ),
+    )
+
+
+def _pivot_collectors(args: argparse.Namespace) -> tuple[str, ...]:
+    return tuple(args.collector or ("dns",))
+
+
+def _pivot_contact_summary(collector: str, contact: object) -> str:
+    if collector == "dns":
+        return f"{contact} (reviewed name disclosed to configured resolver)"
+    if collector == "web-surface":
+        return (
+            f"{contact} (DNS + separate TLS probe + HTTPS-root retrieval; "
+            "up to 10 same-origin redirects)"
+        )
+    return str(contact)
+
+
+def _pivot_limit_lines(action: dict[str, object]) -> tuple[str, ...]:
+    limits = action["limits"]
+    if not isinstance(limits, dict):
+        raise ValueError("pivot action limits must be an object")
+    rendered: list[str] = []
+    for key in sorted(limits):
+        value = limits[key]
+        if isinstance(value, list):
+            display = ",".join(str(item) for item in value)
+        else:
+            display = str(value)
+            if isinstance(value, bool):
+                display = display.lower()
+        rendered.append(f"{key}={display}")
+    return tuple(rendered)
 
 
 __all__ = ["configure", "run"]

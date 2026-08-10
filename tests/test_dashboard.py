@@ -5,16 +5,27 @@ import hashlib
 import http.client
 import io
 import os
+import shlex
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 from unittest import mock
 
 from resurgam._json import strict_json_loads
 from resurgam.cli.app import build_parser
 from resurgam.cli.dashboard import run as run_dashboard
 from resurgam.dashboard.repository import (
+    MAX_INVESTIGATION_ACTIONS,
+    MAX_INVESTIGATION_ANSWERED,
+    MAX_INVESTIGATION_BLOCKED,
+    MAX_INVESTIGATION_FAILED,
+    MAX_INVESTIGATION_GAPS,
+    MAX_INVESTIGATION_OPEN,
+    MAX_INVESTIGATION_UNAVAILABLE,
+    MAX_INVESTIGATION_UNROUTED,
+    MAX_INVESTIGATION_UNSUPPORTED,
     DashboardQueryError,
     DashboardRepository,
     PageRequest,
@@ -30,7 +41,6 @@ from resurgam.intelligence import (
     Subject,
 )
 
-
 TOKEN = "A" * 43
 
 
@@ -38,7 +48,7 @@ class DashboardRepositoryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.workspace = Path(self.temporary.name) / "workspace"
+        self.workspace = Path(self.temporary.name) / "custom workspace"
         self.records = _create_case(self.workspace)
         self.repository = DashboardRepository(
             self.workspace,
@@ -58,6 +68,17 @@ class DashboardRepositoryTests(unittest.TestCase):
         )
         artifact = artifacts["items"][0]
         self.assertEqual(artifact["sha256"], "1" * 64)
+        self.assertEqual(
+            artifact["infrastructure"],
+            {
+                "leads": [],
+                "omitted": 0,
+                "truncated": False,
+                "source_state": "unsupported",
+                "gaps": [],
+                "planned_command": None,
+            },
+        )
         self.assertNotIn("stored_path", artifact)
         self.assertNotIn("properties", artifact)
 
@@ -65,6 +86,898 @@ class DashboardRepositoryTests(unittest.TestCase):
         observation = observations["items"][0]
         self.assertEqual(observation["source_uri"], "https://example.test/path")
         self.assertNotIn("token=secret", canonical(observations))
+
+    def test_investigation_projects_questions_unknowns_and_ordered_actions(self) -> None:
+        response = self.repository.investigation()
+
+        self.assertEqual(
+            response["schema_version"],
+            "resurgam.dashboard.investigation.v1",
+        )
+        self.assertEqual(response["target"]["label"], "demo")
+        self.assertEqual(response["target"]["scope"], "case")
+        self.assertTrue(response["goal"])
+        self.assertEqual(response["policy"]["network_policy"], "propose")
+        self.assertGreaterEqual(response["summary"]["open_capabilities"], 1)
+        self.assertEqual(
+            [step["ordinal"] for step in response["next_actions"]["steps"]],
+            list(range(1, len(response["next_actions"]["steps"]) + 1)),
+        )
+        self.assertTrue(
+            all(
+                isinstance(step["network_required"], bool)
+                and step["provider_kind"] in {"collector", "analyzer", "unknown"}
+                and len(step["execution_sha256"] or "") == 64
+                for step in response["next_actions"]["steps"]
+            )
+        )
+        self.assertRegex(response["provenance"]["plan_digest"], r"^[0-9a-f]{64}$")
+        self.assertRegex(
+            response["provenance"]["coverage_sha256"], r"^[0-9a-f]{64}$"
+        )
+
+    def test_snapshot_limit_counts_graph_evidence_and_finding_links(self) -> None:
+        with CaseStore.open(self.workspace, "demo") as case:
+            counts = case.summary()["counts"]
+        graph_records = sum(
+            int(counts[key])
+            for key in ("entities", "relationships", "observations", "findings")
+        )
+        graph_links = sum(
+            int(counts[key])
+            for key in (
+                "entity_evidence_links",
+                "relationship_evidence_links",
+                "finding_entity_links",
+                "finding_evidence_links",
+            )
+        )
+        self.assertGreater(graph_links, 0)
+
+        with (
+            mock.patch(
+                "resurgam.dashboard.repository.MAX_SNAPSHOT_RECORDS",
+                graph_records,
+            ),
+            self.assertRaises(DashboardQueryError) as raised,
+        ):
+            self.repository.entities(PageRequest())
+
+        self.assertEqual(raised.exception.status, 413)
+        self.assertEqual(raised.exception.code, "case_too_large")
+
+    def test_subject_dossier_limit_counts_claim_evidence_links(self) -> None:
+        with CaseStore.open(self.workspace, "demo") as case:
+            counts = case.summary()["counts"]
+        loaded_records_without_claim_evidence = sum(
+            int(counts[key])
+            for key in (
+                "entities",
+                "relationships",
+                "observations",
+                "findings",
+                "entity_evidence_links",
+                "relationship_evidence_links",
+                "finding_entity_links",
+                "finding_evidence_links",
+                "claims",
+                "coverage",
+                "coverage_evidence_links",
+            )
+        )
+        self.assertGreater(int(counts["claim_evidence_links"]), 0)
+
+        with (
+            mock.patch(
+                "resurgam.dashboard.repository.MAX_SNAPSHOT_RECORDS",
+                loaded_records_without_claim_evidence,
+            ),
+            self.assertRaises(DashboardQueryError) as raised,
+        ):
+            self.repository.subject_dossier(self.records["artifact"].id)
+
+        self.assertEqual(raised.exception.status, 413)
+        self.assertEqual(raised.exception.code, "case_too_large")
+
+    def test_subject_dossier_reads_have_one_outer_transaction(self) -> None:
+        transaction_depths: list[int] = []
+        original_subject_for_entity = CaseStore.subject_for_entity
+
+        def observed_subject_for_entity(
+            case: CaseStore,
+            entity_id: str,
+        ) -> Subject | None:
+            transaction_depths.append(case._transaction_depth)
+            return original_subject_for_entity(case, entity_id)
+
+        with mock.patch.object(
+            CaseStore,
+            "subject_for_entity",
+            observed_subject_for_entity,
+        ):
+            self.repository.subject_dossier(self.records["artifact"].id)
+
+        self.assertEqual(len(transaction_depths), 1)
+        self.assertGreater(transaction_depths[0], 0)
+
+    def test_investigation_limit_counts_coverage_and_coverage_evidence(self) -> None:
+        observation = Observation(
+            collector="fixture.coverage",
+            version="1",
+            mode="passive",
+            source_uri="https://example.test/coverage",
+            retrieved_at="2026-08-07T00:00:00Z",
+            raw_sha256="9" * 64,
+        )
+        coverage = Coverage(
+            subject_id=Subject("domain", "example.test").id,
+            capability="dns.resolve-addresses",
+            status="complete",
+            started_at="2026-08-07T00:00:00Z",
+            finished_at="2026-08-07T00:00:00Z",
+            evidence_ids=(observation.id,),
+            scope={"domain": "example.test", "record_types": ["A", "AAAA"]},
+            gaps=(),
+            details="A bounded fixture lookup completed.",
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_observation(observation)
+            case.add_coverage(coverage)
+            counts = case.summary()["counts"]
+        graph_records = sum(
+            int(counts[key])
+            for key in (
+                "entities",
+                "relationships",
+                "observations",
+                "findings",
+                "entity_evidence_links",
+                "relationship_evidence_links",
+                "finding_entity_links",
+                "finding_evidence_links",
+            )
+        )
+        self.assertGreater(int(counts["coverage"]), 0)
+        self.assertGreater(int(counts["coverage_evidence_links"]), 0)
+
+        with (
+            mock.patch(
+                "resurgam.dashboard.repository.MAX_SNAPSHOT_RECORDS",
+                graph_records,
+            ),
+            mock.patch(
+                "resurgam.dashboard.repository.report_case_investigation"
+            ) as report,
+            self.assertRaises(DashboardQueryError) as raised,
+        ):
+            self.repository.investigation()
+
+        report.assert_not_called()
+        self.assertEqual(raised.exception.status, 413)
+        self.assertEqual(raised.exception.code, "case_too_large")
+
+    def test_snapshot_and_investigation_reads_have_an_outer_transaction(self) -> None:
+        from resurgam.intelligence.investigation_operations import (
+            report_case_investigation as original_report,
+        )
+
+        summary_depths: list[int] = []
+        report_depths: list[int] = []
+        original_summary = CaseStore.summary
+
+        def observed_summary(case: CaseStore) -> dict[str, object]:
+            summary_depths.append(case._transaction_depth)
+            return original_summary(case)
+
+        def observed_report(case: CaseStore, **kwargs: object) -> dict[str, object]:
+            report_depths.append(case._transaction_depth)
+            return original_report(case, **kwargs)
+
+        with mock.patch.object(CaseStore, "summary", observed_summary):
+            self.repository.entities(PageRequest())
+        with mock.patch(
+            "resurgam.dashboard.repository.report_case_investigation",
+            side_effect=observed_report,
+        ):
+            self.repository.investigation()
+
+        self.assertTrue(summary_depths)
+        self.assertTrue(report_depths)
+        self.assertGreater(summary_depths[0], 0)
+        self.assertGreater(report_depths[0], 0)
+
+    def test_artifact_coverage_bound_counts_coverage_evidence_links(self) -> None:
+        observation = Observation(
+            collector="fixture.coverage",
+            version="1",
+            mode="passive",
+            source_uri="https://example.test/artifact-coverage",
+            retrieved_at="2026-08-07T01:00:00Z",
+            raw_sha256="a" * 64,
+        )
+        coverage = Coverage(
+            subject_id=Subject("domain", "example.test").id,
+            capability="web.https-root",
+            status="complete",
+            started_at="2026-08-07T01:00:00Z",
+            finished_at="2026-08-07T01:00:00Z",
+            evidence_ids=(observation.id,),
+            scope={"url": "https://example.test/", "crawl_depth": 0},
+            gaps=(),
+            details="A bounded fixture request completed.",
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_observation(observation)
+            case.add_coverage(coverage)
+            counts = case.summary()["counts"]
+        graph_records = sum(
+            int(counts[key])
+            for key in (
+                "entities",
+                "relationships",
+                "observations",
+                "findings",
+                "entity_evidence_links",
+                "relationship_evidence_links",
+                "finding_entity_links",
+                "finding_evidence_links",
+            )
+        )
+
+        with (
+            mock.patch(
+                "resurgam.dashboard.repository."
+                "MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_RECORDS",
+                1,
+            ),
+            mock.patch.object(
+                CaseStore,
+                "list_coverage",
+                side_effect=AssertionError("coverage should remain bounded"),
+            ) as list_coverage,
+        ):
+            response = self.repository.artifacts(PageRequest())
+
+        list_coverage.assert_not_called()
+        self.assertEqual(response["page"]["returned"], 1)
+        self.assertTrue(response["items"][0]["infrastructure"]["truncated"])
+
+        with (
+            mock.patch(
+                "resurgam.dashboard.repository.MAX_SNAPSHOT_RECORDS",
+                graph_records + 1,
+            ),
+            mock.patch.object(
+                CaseStore,
+                "list_coverage",
+                side_effect=AssertionError("combined snapshot should remain bounded"),
+            ) as combined_list_coverage,
+        ):
+            combined_response = self.repository.artifacts(PageRequest())
+
+        combined_list_coverage.assert_not_called()
+        self.assertEqual(combined_response["page"]["returned"], 1)
+        self.assertTrue(
+            combined_response["items"][0]["infrastructure"]["truncated"]
+        )
+
+    def test_investigation_projection_is_bounded_before_the_http_ceiling(self) -> None:
+        oversized = "\0" * 8_192
+        capability = {
+            "subject_id": oversized,
+            "subject_kind": oversized,
+            "subject_key": oversized,
+            "capability": oversized,
+            "status": "partial",
+            "coverage_ids": [oversized] * 32,
+            "gaps": [oversized] * 32,
+            "provider": oversized,
+            "provider_kind": "collector",
+            "network_required": True,
+            "command": oversized,
+        }
+        report = {
+            "known": {
+                "subjects": [
+                    {
+                        "subject_id": oversized,
+                        "subject_kind": oversized,
+                        "subject_key": oversized,
+                        "complete_capabilities": [
+                            {
+                                "capability": oversized,
+                                "coverage_ids": [oversized] * 32,
+                            }
+                        ],
+                    }
+                    for _ in range(MAX_INVESTIGATION_ANSWERED + 20)
+                ],
+                "entity_counts": {
+                    f"kind-{index}": index for index in range(100)
+                },
+                "counts": {
+                    "subjects": 5_000,
+                    "subjects_fully_covered": 100,
+                    "coverage_records": 10_000,
+                },
+            },
+            "unknown": {
+                "open_capabilities": [
+                    {**capability, "status": "partial"}
+                    for _ in range(MAX_INVESTIGATION_OPEN + 20)
+                ]
+                + [
+                    {**capability, "status": "failed"}
+                    for _ in range(MAX_INVESTIGATION_FAILED + 20)
+                ],
+                "unavailable_capabilities": [
+                    {**capability, "status": "unavailable", "note": oversized}
+                    for _ in range(MAX_INVESTIGATION_UNAVAILABLE + 20)
+                ],
+                "blocked_capabilities": [
+                    {
+                        **capability,
+                        "status": "partial",
+                        "disposition": "blocked",
+                        "blocked_reason": oversized,
+                        "note": oversized,
+                    }
+                    for _ in range(MAX_INVESTIGATION_BLOCKED + 20)
+                ],
+                "unsupported_capabilities": [
+                    {
+                        **capability,
+                        "status": "not-applicable",
+                        "disposition": "unsupported",
+                    }
+                    for _ in range(MAX_INVESTIGATION_UNSUPPORTED + 20)
+                ],
+                "unrouted_kinds": [
+                    {
+                        "kind": f"kind-{index}",
+                        "entity_count": 1,
+                        "subject_count": 1,
+                        "note": oversized,
+                    }
+                    for index in range(MAX_INVESTIGATION_UNROUTED + 20)
+                ],
+                "recorded_gaps": [
+                    {
+                        "subject_id": oversized,
+                        "capability": oversized,
+                        "status": "partial",
+                        "coverage_ids": [oversized] * 32,
+                        "gap": oversized,
+                    }
+                    for _ in range(MAX_INVESTIGATION_GAPS + 20)
+                ],
+            },
+            "next_actions": {
+                "planner": oversized,
+                "planner_version": oversized,
+                "request": {
+                    "goal": oversized,
+                    "target_kind": "domain",
+                    "target_key": oversized,
+                    "target_subject_id": oversized,
+                    "network_policy": "deny",
+                    "allow_active": False,
+                    "max_steps": 64,
+                    "max_network_steps": 0,
+                    "allowed_capabilities": [oversized] * 100,
+                    "allowed_providers": [oversized] * 100,
+                    "allowed_provider_kinds": ["collector"],
+                    "allowed_risk_classes": [oversized] * 100,
+                },
+                "request_digest": "4" * 64,
+                "omitted_by_policy": 3,
+                "omitted_by_planner": 2,
+                "omitted_by_budget": 1,
+                "truncated": True,
+                "steps": [
+                    {
+                        **capability,
+                        "reason": "failed",
+                        "risk_class": oversized,
+                        "tool_name": oversized,
+                        "tool_version": oversized,
+                        "mode": oversized,
+                        "approval_required": True,
+                        "execution_sha256": "5" * 64,
+                        "limits": {oversized: oversized},
+                        "scope": {oversized: oversized},
+                    }
+                    for _ in range(MAX_INVESTIGATION_ACTIONS + 20)
+                ],
+            },
+            "provenance": {
+                "graph_sha256": "1" * 64,
+                "ledger_digest": "2" * 64,
+                "coverage_sha256": "4" * 64,
+                "plan_digest": "3" * 64,
+            },
+        }
+        report["known"]["subjects"] = tuple(report["known"]["subjects"])
+        for key in (
+            "open_capabilities",
+            "unavailable_capabilities",
+            "blocked_capabilities",
+            "unsupported_capabilities",
+            "unrouted_kinds",
+            "recorded_gaps",
+        ):
+            report["unknown"][key] = tuple(report["unknown"][key])
+        report["next_actions"]["steps"] = tuple(report["next_actions"]["steps"])
+        projected_report = MappingProxyType(report)
+        with mock.patch(
+            "resurgam.dashboard.repository.report_case_investigation",
+            return_value=projected_report,
+        ):
+            response = self.repository.investigation()
+
+        self.assertEqual(
+            len(response["questions"]["answered"]),
+            MAX_INVESTIGATION_ANSWERED,
+        )
+        self.assertEqual(len(response["questions"]["open"]), MAX_INVESTIGATION_OPEN)
+        self.assertEqual(
+            len(response["questions"]["failed"]),
+            MAX_INVESTIGATION_FAILED,
+        )
+        self.assertEqual(
+            len(response["questions"]["unavailable"]),
+            MAX_INVESTIGATION_UNAVAILABLE,
+        )
+        self.assertEqual(
+            len(response["questions"]["blocked"]),
+            MAX_INVESTIGATION_BLOCKED,
+        )
+        self.assertEqual(
+            len(response["questions"]["unsupported"]),
+            MAX_INVESTIGATION_UNSUPPORTED,
+        )
+        self.assertEqual(
+            len(response["questions"]["unrouted"]),
+            MAX_INVESTIGATION_UNROUTED,
+        )
+        self.assertEqual(
+            len(response["questions"]["recorded_gaps"]),
+            MAX_INVESTIGATION_GAPS,
+        )
+        self.assertEqual(
+            len(response["next_actions"]["steps"]),
+            MAX_INVESTIGATION_ACTIONS,
+        )
+        self.assertTrue(all(response["truncated"].values()))
+        self.assertLess(
+            len((canonical(response) + "\n").encode("utf-8")),
+            2 * 1024 * 1024,
+        )
+
+    def test_artifacts_distinguish_ingest_only_from_unsupported_analysis_source(
+        self,
+    ) -> None:
+        ingest_only = Entity(
+            kind="artifact",
+            key="urn:sha256:" + "9" * 64,
+            label="ingest-only fixture",
+            properties={
+                "sha256": "9" * 64,
+                "format": "pe",
+                "architecture": "x86-64",
+                "size": 456,
+                "stored_path": "objects/sha256/99/" + "9" * 64,
+            },
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(ingest_only)
+
+        artifacts = self.repository.artifacts(PageRequest())["items"]
+        by_digest = {item["sha256"]: item for item in artifacts}
+        analyzed = by_digest["1" * 64]["infrastructure"]
+        not_analyzed = by_digest["9" * 64]["infrastructure"]
+
+        self.assertEqual(analyzed["source_state"], "unsupported")
+        self.assertEqual(not_analyzed["source_state"], "not-analyzed")
+        self.assertEqual(not_analyzed["leads"], [])
+        self.assertFalse(not_analyzed["truncated"])
+        self.assertIsNone(not_analyzed["planned_command"])
+
+    def test_artifacts_project_bounded_recovered_infrastructure(self) -> None:
+        native_strings = Entity(
+            kind="native-string",
+            key="urn:resurgam:native-string:fixture",
+            label="fixture strings",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "coordinate": "file-offset:4812",
+                "records": [
+                    {
+                        "source": "static",
+                        "truncated": False,
+                        "value": (
+                            "https://api.example.dev/v1/session?token=must-not-leak"
+                        ),
+                    },
+                    {
+                        "source": "static",
+                        "truncated": False,
+                        "value": "candidate.example.dev",
+                    },
+                ],
+            },
+        )
+        dns_domain = Entity(
+            "domain",
+            "api.example.dev",
+            "api.example.dev (DNS observation)",
+            {"provider": "fixture-resolver"},
+        )
+        web_domain = Entity(
+            "domain",
+            "api.example.dev",
+            "api.example.dev (web observation)",
+            {"provider": "fixture-web"},
+        )
+        address = Entity(
+            "ip",
+            "203.0.113.20",
+            "203.0.113.20",
+            {"secret": "must-not-project"},
+        )
+        service = Entity(
+            "web-service",
+            "https://api.example.dev:443",
+            "api.example.dev:443",
+            {"response": "must-not-project"},
+        )
+        certificate = Entity(
+            "tls-certificate",
+            "sha256:" + "a" * 64,
+            "api.example.dev certificate",
+            {"private_key": "must-not-project"},
+        )
+        decoy = Entity("repository", "fixture/decoy", "decoy", {})
+        dns_observation = Observation(
+            collector="dns",
+            version="1",
+            mode="passive",
+            source_uri="dns://api.example.dev?token=must-not-leak",
+            retrieved_at="2026-08-06T08:30:00Z",
+            raw_sha256="7" * 64,
+            properties={"answer_count": 1},
+        )
+        dns_coverage = Coverage(
+            subject_id=Subject("domain", "api.example.dev").id,
+            capability="dns.resolve-addresses",
+            status="complete",
+            started_at="2026-08-06T08:29:59Z",
+            finished_at="2026-08-06T08:30:00Z",
+            evidence_ids=(dns_observation.id,),
+            scope={"domain": "api.example.dev", "record_types": ["A", "AAAA"]},
+            gaps=("CNAME chains were not collected.",),
+            details="One bounded lookup completed.",
+        )
+        relationships = (
+            Relationship(
+                self.records["artifact"].id,
+                "contains-native-string",
+                native_strings.id,
+                {},
+            ),
+            Relationship(dns_domain.id, "resolves-to", address.id, {}),
+            Relationship(web_domain.id, "exposes", service.id, {"secret": "hidden"}),
+            Relationship(
+                service.id,
+                "presents-certificate",
+                certificate.id,
+                {"secret": "hidden"},
+            ),
+            Relationship(dns_domain.id, "resolves-to", decoy.id, {}),
+            Relationship(web_domain.id, "unrelated", decoy.id, {}),
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            for entity in (
+                native_strings,
+                dns_domain,
+                web_domain,
+                address,
+                service,
+                certificate,
+                decoy,
+            ):
+                case.add_entity(entity)
+            for relationship in relationships:
+                case.add_relationship(relationship)
+            case.add_observation(dns_observation)
+            case.add_coverage(dns_coverage)
+
+        item = self.repository.artifacts(PageRequest())["items"][0]
+        infrastructure = item["infrastructure"]
+        self.assertEqual(infrastructure["omitted"], 0)
+        self.assertEqual(infrastructure["source_state"], "available")
+        self.assertEqual(len(infrastructure["leads"]), 2)
+        by_value = {lead["value"]: lead for lead in infrastructure["leads"]}
+
+        recovered = by_value["https://api.example.dev/v1/session"]
+        self.assertEqual(recovered["status"], "candidate")
+        self.assertEqual(recovered["collection"]["state"], "recorded")
+        self.assertEqual(recovered["collection"]["records_omitted"], 0)
+        self.assertFalse(recovered["collection"]["truncated"])
+        self.assertEqual(
+            recovered["collection"]["records"],
+            [
+                {
+                    "id": dns_coverage.id,
+                    "capability": "dns.resolve-addresses",
+                    "status": "complete",
+                    "started_at": "2026-08-06T08:29:59Z",
+                    "finished_at": "2026-08-06T08:30:00Z",
+                    "evidence_count": 1,
+                    "gaps": ["CNAME chains were not collected."],
+                    "gaps_omitted": 0,
+                }
+            ],
+        )
+        self.assertEqual(
+            recovered["source"],
+            {"label": "Static string", "location": "file-offset:4812"},
+        )
+        self.assertEqual(
+            [(link["predicate"], link["kind"]) for link in recovered["links"]],
+            [
+                ("exposes", "web-service"),
+                ("presents-certificate", "tls-certificate"),
+                ("resolves-to", "ip"),
+            ],
+        )
+        self.assertEqual(recovered["links_omitted"], 0)
+        self.assertEqual(
+            shlex.split(infrastructure["planned_command"]),
+            [
+                "resurgam",
+                "artifact",
+                "pivot-plan",
+                "sha256:" + "1" * 64,
+                "--case",
+                "demo",
+                "--collector",
+                "dns",
+                "--workspace",
+                str(self.workspace),
+            ],
+        )
+        self.assertNotIn("planned_command", recovered)
+
+        candidate = by_value["candidate.example.dev"]
+        self.assertEqual(candidate["status"], "candidate")
+        self.assertEqual(candidate["collection"]["state"], "not-recorded")
+        self.assertEqual(candidate["collection"]["records"], [])
+        self.assertEqual(candidate["links"], [])
+        self.assertEqual(candidate["links_omitted"], 0)
+
+        rendered = canonical(infrastructure)
+        self.assertNotIn("must-not-leak", rendered)
+        self.assertNotIn("must-not-project", rendered)
+        self.assertNotIn("private_key", rendered)
+        self.assertNotIn("repository", rendered)
+        self.assertNotIn("token=must-not-leak", rendered)
+
+    def test_artifact_infrastructure_uses_coverage_even_without_linked_results(
+        self,
+    ) -> None:
+        hostname = "zero-answer.example.dev"
+        native_strings = Entity(
+            kind="native-string",
+            key="urn:resurgam:native-string:zero-answer",
+            label="zero-answer fixture",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "coordinate": "file-offset:6000",
+                "records": [
+                    {"source": "static", "truncated": False, "value": hostname}
+                ],
+            },
+        )
+        domain = Entity("domain", hostname, hostname, {})
+        observation = Observation(
+            collector="dns",
+            version="1",
+            mode="passive",
+            source_uri=f"dns://{hostname}",
+            retrieved_at="2026-08-06T09:00:00Z",
+            raw_sha256="8" * 64,
+            properties={"answer_count": 0},
+        )
+        coverage = Coverage(
+            subject_id=Subject("domain", hostname).id,
+            capability="dns.resolve-addresses",
+            status="complete",
+            started_at="2026-08-06T08:59:59Z",
+            finished_at="2026-08-06T09:00:00Z",
+            evidence_ids=(observation.id,),
+            scope={"domain": hostname, "record_types": ["A", "AAAA"]},
+            gaps=("CNAME chains were not collected.",),
+            details="The bounded lookup completed with zero A/AAAA answers.",
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(native_strings)
+            case.add_entity(domain)
+            case.add_relationship(
+                Relationship(
+                    self.records["artifact"].id,
+                    "contains-native-string",
+                    native_strings.id,
+                    {},
+                )
+            )
+            case.add_observation(observation)
+            case.add_coverage(coverage)
+
+        infrastructure = self.repository.artifacts(PageRequest())["items"][0][
+            "infrastructure"
+        ]
+        lead = infrastructure["leads"][0]
+        self.assertEqual(lead["value"], hostname)
+        self.assertEqual(lead["status"], "candidate")
+        self.assertEqual(lead["collection"]["state"], "recorded")
+        self.assertEqual(lead["links"], [])
+        self.assertEqual(lead["links_omitted"], 0)
+        self.assertEqual(lead["collection"]["records"][0]["status"], "complete")
+        self.assertEqual(
+            lead["collection"]["records"][0]["finished_at"],
+            "2026-08-06T09:00:00Z",
+        )
+
+        with mock.patch(
+            "resurgam.dashboard.repository.MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_RECORDS",
+            0,
+        ):
+            bounded = self.repository.artifacts(PageRequest())["items"][0][
+                "infrastructure"
+            ]
+        self.assertTrue(bounded["truncated"])
+        self.assertTrue(bounded["gaps"])
+        self.assertEqual(bounded["leads"][0]["status"], "candidate")
+        self.assertEqual(bounded["leads"][0]["collection"]["state"], "unknown")
+        self.assertTrue(bounded["leads"][0]["collection"]["truncated"])
+
+    def test_artifact_infrastructure_never_reports_clean_empty_when_source_is_truncated(
+        self,
+    ) -> None:
+        native_strings = Entity(
+            kind="native-string",
+            key="urn:resurgam:native-string:truncated-empty",
+            label="truncated empty fixture",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "coordinate": "file-offset:7000",
+                "records": [
+                    {
+                        "source": "static",
+                        "truncated": False,
+                        "value": f"not an endpoint {index}",
+                    }
+                    for index in range(33)
+                ],
+            },
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(native_strings)
+            case.add_relationship(
+                Relationship(
+                    self.records["artifact"].id,
+                    "contains-native-string",
+                    native_strings.id,
+                    {},
+                )
+            )
+
+        infrastructure = self.repository.artifacts(PageRequest())["items"][0][
+            "infrastructure"
+        ]
+        self.assertEqual(infrastructure["leads"], [])
+        self.assertTrue(infrastructure["truncated"])
+        self.assertIn("additional leads may exist", infrastructure["gaps"][0])
+        self.assertIsNone(infrastructure["planned_command"])
+
+    def test_artifact_infrastructure_caps_leads_and_reports_omissions(self) -> None:
+        native_strings = Entity(
+            kind="native-string",
+            key="urn:resurgam:native-string:many-fixtures",
+            label="many fixture strings",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "coordinate": "file-offset:9000",
+                "records": [
+                    {
+                        "source": "static",
+                        "truncated": False,
+                        "value": f"lead{index:02d}.example.dev",
+                    }
+                    for index in range(18)
+                ],
+            },
+        )
+        relationship = Relationship(
+            self.records["artifact"].id,
+            "contains-native-string",
+            native_strings.id,
+            {},
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(native_strings)
+            case.add_relationship(relationship)
+
+        infrastructure = self.repository.artifacts(PageRequest())["items"][0][
+            "infrastructure"
+        ]
+
+        self.assertEqual(len(infrastructure["leads"]), 16)
+        self.assertEqual(infrastructure["omitted"], 2)
+        self.assertTrue(infrastructure["truncated"])
+        self.assertTrue(infrastructure["gaps"])
+        self.assertEqual(
+            [lead["value"] for lead in infrastructure["leads"]],
+            [f"lead{index:02d}.example.dev" for index in range(16)],
+        )
+
+    def test_artifact_infrastructure_caps_allowlisted_links_per_lead(self) -> None:
+        hostname = "links.example.dev"
+        native_strings = Entity(
+            kind="native-string",
+            key="urn:resurgam:native-string:many-links",
+            label="many linked records",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "coordinate": "file-offset:12000",
+                "records": [
+                    {
+                        "source": "static",
+                        "truncated": False,
+                        "value": hostname,
+                    }
+                ],
+            },
+        )
+        domain = Entity("domain", hostname, hostname, {})
+        addresses = tuple(
+            Entity(
+                "ip",
+                f"198.51.100.{index}",
+                f"198.51.100.{index}",
+                {"private": "must-not-project"},
+            )
+            for index in range(1, 21)
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(native_strings)
+            case.add_entity(domain)
+            for address in addresses:
+                case.add_entity(address)
+            case.add_relationship(
+                Relationship(
+                    self.records["artifact"].id,
+                    "contains-native-string",
+                    native_strings.id,
+                    {},
+                )
+            )
+            for address in addresses:
+                case.add_relationship(
+                    Relationship(domain.id, "resolves-to", address.id, {})
+                )
+
+        first = self.repository.artifacts(PageRequest())["items"][0]["infrastructure"]
+        second = self.repository.artifacts(PageRequest())["items"][0]["infrastructure"]
+
+        self.assertEqual(first, second)
+        self.assertEqual(first["leads"][0]["status"], "candidate")
+        self.assertEqual(first["leads"][0]["collection"]["state"], "not-recorded")
+        self.assertEqual(len(first["leads"][0]["links"]), 16)
+        self.assertEqual(first["leads"][0]["links_omitted"], 4)
+        self.assertEqual(first["leads"][0]["links"][0]["predicate"], "resolves-to")
+        self.assertNotIn("must-not-project", canonical(first))
 
     def test_cursor_is_bound_to_case_endpoint_and_filters(self) -> None:
         first = self.repository.entities(PageRequest(limit=1))
@@ -432,9 +1345,7 @@ class DashboardRepositoryTests(unittest.TestCase):
 
         response = self.repository.comparisons(PageRequest())
         projected = response["items"][0]
-        projected_dimensions = [
-            change["dimension"] for change in projected["changes"]
-        ]
+        projected_dimensions = [change["dimension"] for change in projected["changes"]]
 
         self.assertEqual(len(projected_dimensions), 12)
         self.assertEqual(
@@ -487,10 +1398,14 @@ class DashboardRepositoryTests(unittest.TestCase):
             self.assertTrue(item["truncated"]["dimensions"])
 
     def test_page_limits_fail_closed(self) -> None:
-        for limit in (0, 501, True):
+        for limit in (0, 501, True, 1.5, "1"):
             with self.subTest(limit=limit):
                 with self.assertRaises(DashboardQueryError):
-                    PageRequest(limit=limit)
+                    PageRequest(limit=limit)  # type: ignore[arg-type]
+        for cursor in (False, 1, b"cursor"):
+            with self.subTest(cursor=cursor):
+                with self.assertRaises(DashboardQueryError):
+                    PageRequest(cursor=cursor)  # type: ignore[arg-type]
 
 
 class DashboardServerTests(unittest.TestCase):
@@ -591,6 +1506,37 @@ class DashboardServerTests(unittest.TestCase):
                 )
                 self.assertEqual(status, 400)
 
+    def test_investigation_api_is_authenticated_get_only_and_query_free(self) -> None:
+        path = "/api/v1/cases/demo/investigation"
+        status, _, body = self._request("GET", path)
+        self.assertEqual(status, 401)
+        self.assertEqual(strict_json_loads(body)["error"]["code"], "unauthorized")
+
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        database = self.workspace / "cases" / "demo" / "case.sqlite3"
+        before = _sha256(database)
+        status, _, body = self._request("GET", path, headers=headers)
+        self.assertEqual(status, 200)
+        response = strict_json_loads(body)
+        self.assertEqual(
+            response["schema_version"],
+            "resurgam.dashboard.investigation.v1",
+        )
+        self.assertEqual(response["target"]["label"], "demo")
+        self.assertLess(len(body), 2 * 1024 * 1024)
+        self.assertEqual(_sha256(database), before)
+
+        status, response_headers, _ = self._request("POST", path, headers=headers)
+        self.assertEqual(status, 405)
+        self.assertEqual(response_headers["allow"], "GET, HEAD")
+
+        status, _, body = self._request("GET", f"{path}?limit=1", headers=headers)
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            strict_json_loads(body)["error"]["code"],
+            "unexpected_query",
+        )
+
     def test_api_exposes_only_semantic_case_bound_ghidra_routes(self) -> None:
         headers = {"Authorization": f"Bearer {TOKEN}"}
         analysis_id = self.records["analysis"].id
@@ -686,6 +1632,7 @@ class DashboardServerTests(unittest.TestCase):
             "/artifacts",
             "/analyses",
             "/comparisons",
+            "/investigation",
             "/findings",
             "/observations",
             "/tool-runs",

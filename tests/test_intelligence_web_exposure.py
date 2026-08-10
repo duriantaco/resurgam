@@ -27,6 +27,20 @@ class WebExposureTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "complete")
+        self.assertEqual(
+            result["schema_version"],
+            "resurgam.web-html-exposure.v2",
+        )
+        self.assertEqual(result["parse_failures"], 0)
+        self.assertEqual(
+            result["omitted"],
+            {
+                "resources": 0,
+                "referenced_origins": 0,
+                "inline_scripts": 0,
+                "generators": 0,
+            },
+        )
         self.assertEqual(result["generators"], ["Static Forge 4"])
         self.assertEqual(result["referenced_origins"], ["https://cdn.example.net"])
         self.assertEqual(len(result["resources"]), 3)
@@ -61,6 +75,7 @@ class WebExposureTests(unittest.TestCase):
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["skipped_references"], 3)
         self.assertEqual(result["limits_hit"], ["resource-limit"])
+        self.assertEqual(result["omitted"]["resources"], 1)
         self.assertEqual(len(result["resources"]), 1)
 
     def test_non_html_body_is_not_parsed(self) -> None:
@@ -72,6 +87,8 @@ class WebExposureTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "not-applicable")
         self.assertEqual(result["resources"], [])
+        self.assertEqual(result["parse_failures"], 0)
+        self.assertEqual(result["omitted"]["resources"], 0)
 
     def test_document_paths_redact_credential_shaped_segments(self) -> None:
         result = inventory_html_exposure(
@@ -101,6 +118,67 @@ class WebExposureTests(unittest.TestCase):
                 document_url="https://example.com/",
                 content_type="text/html",
                 limits=WebExposureLimits(max_body_bytes=4),
+            )
+
+    def test_declared_charset_is_used_without_replacement_decoding(self) -> None:
+        body = '<script src="/app.js"></script>'.encode("utf-16le")
+
+        result = inventory_html_exposure(
+            body,
+            document_url="https://example.com/",
+            content_type="text/html; charset=utf-16le",
+        )
+
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["parse_failures"], 0)
+        self.assertEqual(len(result["resources"]), 1)
+        self.assertEqual(result["resources"][0]["url"]["path"], "/app.js")
+
+    def test_invalid_or_unsupported_html_encoding_is_partial(self) -> None:
+        invalid_utf8 = inventory_html_exposure(
+            b'<script src="/app.js"></script>\xff',
+            document_url="https://example.com/",
+            content_type="text/html; charset=utf-8",
+        )
+        unsupported = inventory_html_exposure(
+            b'<script src="/app.js"></script>',
+            document_url="https://example.com/",
+            content_type="text/html; charset=shift_jis",
+        )
+
+        for result in (invalid_utf8, unsupported):
+            self.assertEqual(result["status"], "partial")
+            self.assertEqual(result["parse_failures"], 1)
+
+    def test_duplicate_generator_does_not_invent_truncation(self) -> None:
+        result = inventory_html_exposure(
+            (
+                b'<meta name="generator" content="Forge">'
+                b'<meta name="generator" content="Forge">'
+            ),
+            document_url="https://example.com/",
+            content_type="text/html",
+            limits=WebExposureLimits(max_generator_entries=1),
+        )
+
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["generators"], ["Forge"])
+        self.assertEqual(result["omitted"]["generators"], 0)
+        self.assertEqual(result["limits_hit"], [])
+
+    def test_limits_and_content_type_are_type_strict(self) -> None:
+        with self.assertRaisesRegex(TypeError, "limits"):
+            inventory_html_exposure(
+                b"",
+                document_url="https://example.com/",
+                content_type="text/html",
+                limits=False,  # type: ignore[arg-type]
+            )
+        with self.assertRaisesRegex(TypeError, "content_type"):
+            inventory_html_exposure(
+                b"",
+                document_url="https://example.com/",
+                content_type=False,  # type: ignore[arg-type]
             )
 
 

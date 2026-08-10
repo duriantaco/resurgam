@@ -14,17 +14,125 @@ The subject may be a frontend, Python package, mobile app, container, firmware
 image, or native program. The analyser only sees the supplied file. It does not
 infer a deployment, private repository, or live backend from those bytes.
 
-## The four operations
+## The nine artifact operations
 
 | Operation | What it does | Executes supplied code? |
 | --- | --- | --- |
 | `artifact add` | Snapshot exact bytes, attach one canonical shallow byte identity, and retain bounded structural identification as supplied-evidence metadata for routing | No |
+| `artifact list` | List the artifacts already attached to a case | No |
+| `artifact show` | Resolve one attached artifact by digest, URI, or entity identifier | No |
 | `artifact plan` | Explain which registered analyser can satisfy requested capabilities | No analyser execution |
 | `artifact decompose` | Stream safe ZIP/TAR members into the content-addressed store and add containment lineage | No |
 | `artifact analyse` | Run generic inventory plus applicable ecosystem, container, mobile, or native routes and publish receipts | No target execution |
+| `artifact compare` | Compare two exact analysed artifacts and retain a conservative release-review record | No target execution |
+| `artifact pivot-plan` | Recover supported canonical public-looking URL/domain candidates and produce graph-bound DNS/HTTPS-root actions | No collection or target contact |
+| `artifact pivot-run` | Recompute and execute the exact approved pivot plan through registered bounded collectors | DNS query; or, when explicitly selected, DNS plus a separate TLS probe and one HTTPS-root retrieval that may follow bounded same-origin redirects |
 
 `artifact analyse PATH` adds the file when necessary. A digest or artifact
 entity ID analyses bytes already present in the case.
+
+## Tutorial: move from a shipped PE endpoint to infrastructure
+
+After analysis, `pivot-plan` inspects only directly linked, bounded sources:
+non-truncated static/Ghidra native strings and decoded iOS ATS exception
+domains. It accepts canonical public-looking HTTP(S) URLs or domains and
+rejects credentials, wildcards, literal IPs, malformed values, and known
+localhost/private/local/reserved forms. This is a syntactic safety filter. It
+does not query DNS and does not prove that an accepted name is publicly
+delegated.
+
+The following controlled fixture is a complete copy/paste workflow. It creates
+a harmless PE-shaped file containing one URL for the IANA-reserved
+documentation domain `example.com`. It is not an executable program and needs
+neither Docker nor Ghidra.
+
+```bash
+python3 - <<'PY'
+from hashlib import sha256
+from pathlib import Path
+
+image = bytearray(512)
+image[:2] = b"MZ"
+image[60:64] = (64).to_bytes(4, "little")
+image[64:68] = b"PE" + bytes((0, 0))
+image[68:70] = (0x8664).to_bytes(2, "little")
+endpoint = b"https://example.com/api/v1/status" + bytes((0,))
+image[128 : 128 + len(endpoint)] = endpoint
+Path("endpoint-fixture.exe").write_bytes(image)
+print("sha256:" + sha256(image).hexdigest())
+PY
+
+DIGEST=a0408fb50e0afb3cfb2c31fab216baf506e2db00c8628f36a6157d3d60aeaf28
+CASE=endpoint-pivot
+resurgam case create "$CASE"
+resurgam artifact analyse endpoint-fixture.exe --case "$CASE"
+resurgam artifact pivot-plan "$DIGEST" --case "$CASE"
+```
+
+Use a different case name if `endpoint-pivot` already exists. The plan is
+offline: it should recover the shipped URL, derive `example.com`, and print one
+DNS action. Review its source basis and byte location, resolver contact mode,
+risk class, fixed A/AAAA lookup limit, and exact plan SHA-256. A candidate can
+be dead code, test data, or inactive configuration.
+
+Copy the complete printed `sha256:…` token only after that review:
+
+```bash
+PLAN_SHA=PASTE_THE_PRINTED_PLAN_SHA256
+resurgam artifact pivot-run "$DIGEST" \
+  --case "$CASE" \
+  --approve-plan "$PLAN_SHA"
+
+resurgam dashboard --case "$CASE"
+```
+
+Execution recomputes the exact artifact, full exported graph, complete coverage
+snapshot, bounded indicator projection, candidate set, collector selection,
+action scope, limits, and digest before contact. The final transaction then
+rechecks the graph and coverage digests before case publication. A change to
+any bound input makes the approval stale. The plan retains explicit satisfied,
+retryable, blocked, unavailable, and not-applicable posture instead of hiding
+non-runnable candidates. The DNS run can disclose `example.com` to the
+machine's configured resolver. Successful output is connected back as:
+
+```text
+artifact ─references-network-lead─▶ url/domain
+url ─has-host─▶ domain ─resolves-to─▶ ip
+```
+
+The recovered value remains a candidate, not proof that the software contacted
+the host or that the name was publicly delegated before resolution. The
+current IP is a separate timestamped resolver observation, not a claim that it
+is an origin or private backend. Once publication commits, its raw payload
+retains the full approval preimage and one exact-fingerprinted typed outcome
+per attempted call. A transient failure can be proposed only up to its
+registered attempt bound; an unchanged partial fixed-profile result is blocked
+until the reviewed scope or limits change. Case publication is atomic, but
+network effects are not rollbackable: a concurrent case change can reject the
+final commit after DNS, TLS, or HTTP contact already occurred.
+
+HTTPS-root collection is separately selected because it directly contacts the
+target:
+
+```bash
+resurgam artifact pivot-plan "$DIGEST" \
+  --case "$CASE" \
+  --collector web-surface
+
+WEB_PLAN_SHA=PASTE_THE_NEW_PLAN_SHA256
+resurgam artifact pivot-run "$DIGEST" \
+  --case "$CASE" \
+  --collector web-surface \
+  --approve-plan "$WEB_PLAN_SHA"
+```
+
+That path performs system DNS resolution, a separate verified TLS probe, and
+one HTTPS-root retrieval operation. The retrieval may follow bounded redirects
+only within the same HTTPS origin, so it can involve more than one HTTP
+request. It can add a web service, verified leaf certificate, public IPs,
+referenced resources/origins, and narrow technology signals. It still performs
+no crawl, route enumeration, referenced-resource fetch, port scan,
+authentication, or backend discovery.
 
 ## npm and Python manifest inventory
 
@@ -208,9 +316,14 @@ resurgam artifact add ./source-or-package.tgz --case package-review
 # Copy the printed SHA-256.
 resurgam artifact decompose "$DIGEST" \
   --case package-review \
-  --max-depth 3
+  --max-depth 1
 resurgam artifact analyse "$DIGEST" --case package-review
 ```
+
+The `.tgz` example uses depth one because direct decomposition can stream TAR
+members through the gzip wrapper. Recursive traversal is currently registered
+only for ZIP and uncompressed TAR containers; use one of those formats when
+you need nested archive traversal.
 
 Decomposition uses shared depth, entry-count, expanded-byte,
 per-member-byte, path-length, expansion-ratio, and time budgets. Duplicate
