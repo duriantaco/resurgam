@@ -2002,6 +2002,10 @@ def analyse_case_artifact(
                     ghidra_max_total_bytes,
                 ),
                 max_total_bytes=ghidra_max_total_bytes,
+                max_program_bytes=min(
+                    128 * 1024 * 1024,
+                    store.limits.max_file_bytes,
+                ),
                 max_path_bytes=min(4_096, store.limits.max_path_bytes),
                 max_diagnostic_bytes=1024 * 1024,
             )
@@ -2068,11 +2072,16 @@ def analyse_case_artifact(
                 "tool_image": ghidra_image,
                 "effective_tool_limits": ghidra_tool_limits.to_dict(),
             }
+            ghidra_transfer_root = Path(
+                tempfile.mkdtemp(prefix=".ghidra-transfer-", dir=stage)
+            )
+            ghidra_archive = ghidra_transfer_root / ghidra_v1.PROGRAM_ARCHIVE_NAME
             ghidra_run = ToolExecutor(
                 image=ghidra_image,
                 limits=ghidra_tool_limits,
             ).run_ghidra(
                 stored,
+                program_archive=ghidra_archive,
                 expected_sha256=digest,
                 artifact_format=artifact_format,
                 source_reference=f"sha256:{digest}",
@@ -2112,6 +2121,7 @@ def analyse_case_artifact(
             materialised = ghidra_v1.materialise_result(
                 ghidra_run.result,
                 ghidra_root,
+                program_archive=ghidra_archive,
                 expected_sha256=digest,
                 expected_size=stored.stat().st_size,
                 expected_source_reference=f"sha256:{digest}",
@@ -2120,6 +2130,8 @@ def analyse_case_artifact(
                 expected_ghidra_version=ghidra_adapter_configuration.ghidra_version,
                 expected_limits=_ghidra_result_limits(ghidra_adapter_configuration),
             )
+            ghidra_archive.unlink()
+            ghidra_transfer_root.rmdir()
             ghidra_warnings = ghidra_run.receipt.warnings
             incomplete_decompilation = any(
                 warning.startswith(_GHIDRA_DECOMPILATION_WARNING)
@@ -2174,6 +2186,10 @@ def analyse_case_artifact(
                 "artifacts": [
                     f"ghidra/{relative}" for relative in sorted(materialised)
                 ],
+                "program_archive": {
+                    **ghidra_run.result["program_archive"],
+                    "path": (f"ghidra/{ghidra_run.result['program_archive']['path']}"),
+                },
                 "warnings": list(ghidra_warnings),
             }
             ghidra_reason = None
@@ -2972,6 +2988,7 @@ def _ghidra_result_limits(configuration: GhidraConfiguration) -> dict[str, int]:
         "max_artifacts": configuration.max_artifacts,
         "max_document_bytes": configuration.max_document_bytes,
         "max_total_bytes": configuration.max_total_bytes,
+        "max_program_bytes": configuration.max_program_bytes,
         "max_path_bytes": configuration.max_path_bytes,
     }
 
@@ -3023,12 +3040,13 @@ def _validate_ghidra_tool_binding(
     ]
     if receipt.isolation.image != image:
         mismatches.append("isolation.image")
-    if receipt.isolation.profile != "ghidra-export-v1":
+    if receipt.isolation.profile != "ghidra-export-v2":
         mismatches.append("isolation.profile")
     if receipt.isolation.filesystem_scope != (
         "adapter",
         "exporter",
         "input",
+        "output",
         "request",
     ):
         mismatches.append("isolation.filesystem_scope")

@@ -17,6 +17,9 @@ from unittest import mock
 import resurgam.tooling.ghidra_v1 as adapter
 
 
+_PROGRAM_ARCHIVE = b"GZF test program archive\n"
+
+
 def _document(**values: object) -> dict[str, object]:
     return {
         "schema_version": 1,
@@ -71,6 +74,7 @@ def _documents(
         "callgraph.json": _document(edges=[]),
         "cfg/index.json": _document(functions=[]),
         "decompiled/index.json": _document(functions=[]),
+        "disassembly/index.json": _document(functions=[]),
         "pcode/index.json": _document(functions=[]),
     }
     if function:
@@ -111,6 +115,22 @@ def _documents(
             signature=None,
             code=None,
         )
+        result["disassembly/index.json"] = _document(
+            functions=[{**identity, "file": file_name, "instruction_count": 1}]
+        )
+        result[f"disassembly/{file_name}"] = _document(
+            **identity,
+            instructions=[
+                {
+                    "address": "ram:0x1000",
+                    "bytes": "c3",
+                    "mnemonic": "RET",
+                    "operands": [],
+                    "length": 1,
+                    "flow_type": "TERMINATOR",
+                }
+            ],
+        )
         result["pcode/index.json"] = _document(
             functions=[{**identity, "file": file_name}]
         )
@@ -119,6 +139,10 @@ def _documents(
             instructions=[],
         )
     return result
+
+
+def _test_archive_path(root: Path) -> Path:
+    return root.parent / f".{root.name}-{adapter.PROGRAM_ARCHIVE_NAME}"
 
 
 def _write_documents(root: Path, documents: dict[str, dict[str, object]]) -> None:
@@ -137,6 +161,7 @@ def _write_documents(root: Path, documents: dict[str, dict[str, object]]) -> Non
             + "\n",
             encoding="utf-8",
         )
+    _test_archive_path(root).write_bytes(_PROGRAM_ARCHIVE)
 
 
 class _Layout:
@@ -149,10 +174,12 @@ class _Layout:
         self.version_file = root / "Ghidra home" / "Ghidra" / "application.properties"
         self.project = root / "work" / "project"
         self.output = root / "work" / "output"
+        self.program_archive = root / "work" / "transfer" / adapter.PROGRAM_ARCHIVE_NAME
         self.input.parent.mkdir(parents=True)
         self.executable.parent.mkdir(parents=True)
         self.version_file.parent.mkdir(parents=True)
         self.project.parent.mkdir(parents=True)
+        self.program_archive.parent.mkdir(parents=True)
         self.input.write_bytes(target)
         self.exporter.write_text("// reviewed exporter\n", encoding="utf-8")
         self.version_file.write_text(
@@ -185,21 +212,22 @@ class _Layout:
         decompile_status: str = "timed_out",
         exit_code: int = 0,
     ) -> None:
-        documents = _documents(
-            self.artifact_sha256, decompile_status=decompile_status
-        )
+        documents = _documents(self.artifact_sha256, decompile_status=decompile_status)
         program = f"""#!{sys.executable}
 import json
 import os
 import pathlib
 import sys
 
-output = pathlib.Path(sys.argv[sys.argv.index({adapter._EXPORTER_NAME!r}) + 1])
+script_index = sys.argv.index({adapter._EXPORTER_NAME!r})
+output = pathlib.Path(sys.argv[script_index + 1])
+program_archive = pathlib.Path(sys.argv[script_index + 2])
 documents = {documents!r}
 for relative, document in documents.items():
     path = output / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, sort_keys=True, separators=(",", ":")) + "\\n")
+program_archive.write_bytes({_PROGRAM_ARCHIVE!r})
 os.write(1, b"O" * 100)
 os.write(2, b"E" * 80)
 raise SystemExit({exit_code})
@@ -218,6 +246,7 @@ raise SystemExit({exit_code})
             GHIDRA_VERSION_FILE=self.version_file,
             PROJECT_ROOT=self.project,
             OUTPUT_ROOT=self.output,
+            PROGRAM_ARCHIVE_PATH=self.program_archive,
         ):
             yield
 
@@ -236,9 +265,7 @@ class GhidraRequestAndCommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid fields"):
             adapter.validate_request_document({**request, "argv": ["--unsafe"]})
         with self.assertRaisesRegex(ValueError, "reviewed version"):
-            adapter.validate_request_document(
-                {**request, "ghidra_version": "12.1.3"}
-            )
+            adapter.validate_request_document({**request, "ghidra_version": "12.1.3"})
         with self.assertRaisesRegex(ValueError, "cannot exceed"):
             adapter.validate_request_document(
                 {
@@ -256,10 +283,13 @@ class GhidraRequestAndCommandTests(unittest.TestCase):
 
         self.assertEqual(command[0], str(adapter.ANALYZE_HEADLESS))
         self.assertEqual(command[1:3], (str(adapter.PROJECT_ROOT), "resurgam"))
-        self.assertEqual(command[command.index("-import") + 1], str(adapter.CONTAINER_INPUT))
         self.assertEqual(
-            command[command.index("-analysisTimeoutPerFile") + 1], "5"
+            command[command.index("-import") + 1], str(adapter.CONTAINER_INPUT)
         )
+        self.assertEqual(command[command.index("-analysisTimeoutPerFile") + 1], "5")
+        script_index = command.index(adapter._EXPORTER_NAME)
+        self.assertEqual(command[script_index + 1], str(adapter.OUTPUT_ROOT))
+        self.assertEqual(command[script_index + 2], str(adapter.PROGRAM_ARCHIVE_PATH))
         self.assertEqual(command[-1], "-deleteProject")
         self.assertNotIn(request["source_reference"], command)
         self.assertNotIn("sh", command)
@@ -288,7 +318,7 @@ class GhidraAdapterExecutionTests(unittest.TestCase):
             [record["path"] for record in records],
             sorted(record["path"] for record in records),
         )
-        self.assertEqual(len(records), 11)
+        self.assertEqual(len(records), 13)
         self.assertEqual(
             first["warnings"],
             [
@@ -319,13 +349,22 @@ class GhidraAdapterExecutionTests(unittest.TestCase):
                 expected_exporter_sha256=layout.exporter_sha256,
                 expected_ghidra_version="12.1.2",
                 expected_limits={
-                    name: request[name]
-                    for name in adapter._RESULT_LIMIT_FIELDS
+                    name: request[name] for name in adapter._RESULT_LIMIT_FIELDS
                 },
             )
-            paths = adapter.materialise_result(validated, root / "published")
+            paths = adapter.materialise_result(
+                validated,
+                root / "published",
+                program_archive=layout.program_archive,
+            )
 
-            self.assertEqual(set(paths), {item["path"] for item in result["documents"]})
+            self.assertEqual(
+                set(paths),
+                {
+                    *(item["path"] for item in result["documents"]),
+                    adapter.PROGRAM_ARCHIVE_NAME,
+                },
+            )
             for record in result["documents"]:
                 payload = paths[record["path"]].read_bytes()
                 self.assertEqual(len(payload), record["size"])
@@ -334,9 +373,7 @@ class GhidraAdapterExecutionTests(unittest.TestCase):
             tampered = copy.deepcopy(result)
             tampered["documents"][0]["document"]["format"] = "tampered"
             tampered["documents"][0]["size"] = len(
-                adapter._canonical_document_bytes(
-                    tampered["documents"][0]["document"]
-                )
+                adapter._canonical_document_bytes(tampered["documents"][0]["document"])
             )
             with self.assertRaisesRegex(ValueError, "invalid digest"):
                 adapter.validate_result_document(tampered)
@@ -345,9 +382,10 @@ class GhidraAdapterExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             layout = _Layout(Path(directory))
             layout.install_fake_headless(exit_code=7)
-            with layout.patched(), self.assertRaisesRegex(
-                RuntimeError, "exited with status 7"
-            ) as raised:
+            with (
+                layout.patched(),
+                self.assertRaisesRegex(RuntimeError, "exited with status 7") as raised,
+            ):
                 adapter.run_adapter(layout.request())
             self.assertLess(len(str(raised.exception).encode("utf-8")), 5000)
 
@@ -366,16 +404,15 @@ raise SystemExit(0)
 """,
                 encoding="utf-8",
             )
-            layout.executable.chmod(
-                layout.executable.stat().st_mode | stat.S_IXUSR
-            )
-            with layout.patched(), self.assertRaisesRegex(
-                ValueError,
-                "missing required document binary.json",
-            ) as raised:
-                adapter.run_adapter(
-                    layout.request(max_diagnostic_bytes=4096)
-                )
+            layout.executable.chmod(layout.executable.stat().st_mode | stat.S_IXUSR)
+            with (
+                layout.patched(),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "missing the native program archive",
+                ) as raised,
+            ):
+                adapter.run_adapter(layout.request(max_diagnostic_bytes=4096))
 
             message = str(raised.exception)
             self.assertIn("Ghidra stderr tail", message)
@@ -396,18 +433,14 @@ raise SystemExit(0)
                 f"#!{sys.executable}\nimport time\ntime.sleep(10)\n",
                 encoding="utf-8",
             )
-            layout.executable.chmod(
-                layout.executable.stat().st_mode | stat.S_IXUSR
-            )
+            layout.executable.chmod(layout.executable.stat().st_mode | stat.S_IXUSR)
             with (
                 layout.patched(),
                 mock.patch.object(adapter, "_PROCESS_STARTUP_GRACE_SECONDS", 0.0),
                 mock.patch.object(adapter, "_PROCESS_EXIT_GRACE_SECONDS", 0.2),
                 self.assertRaisesRegex(RuntimeError, "timed out"),
             ):
-                adapter.run_adapter(
-                    layout.request(analysis_timeout_seconds=1)
-                )
+                adapter.run_adapter(layout.request(analysis_timeout_seconds=1))
 
     def test_input_exporter_and_version_are_bound_before_execution(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -415,15 +448,11 @@ raise SystemExit(0)
             layout.install_fake_headless()
             with layout.patched():
                 with self.assertRaisesRegex(ValueError, "artifact digest"):
-                    adapter.run_adapter(
-                        layout.request(artifact_sha256="0" * 64)
-                    )
+                    adapter.run_adapter(layout.request(artifact_sha256="0" * 64))
                 with self.assertRaisesRegex(ValueError, "artifact format"):
                     adapter.run_adapter(layout.request(artifact_format="pe"))
                 with self.assertRaisesRegex(ValueError, "exporter digest"):
-                    adapter.run_adapter(
-                        layout.request(exporter_sha256="0" * 64)
-                    )
+                    adapter.run_adapter(layout.request(exporter_sha256="0" * 64))
                 layout.version_file.write_text(
                     "application.version=12.1.1\n", encoding="utf-8"
                 )
@@ -460,6 +489,7 @@ class GhidraOutputBoundaryTests(unittest.TestCase):
             output,
             self.request if request is None else request,
             artifact_sha256=self.layout.artifact_sha256,
+            program_archive_path=_test_archive_path(output),
         )
 
     def test_unsafe_and_unindexed_outputs_are_rejected(self) -> None:
@@ -500,7 +530,7 @@ class GhidraOutputBoundaryTests(unittest.TestCase):
         _write_documents(output, _documents(self.layout.artifact_sha256))
 
         limited_request = dict(self.request)
-        limited_request["max_artifacts"] = 8
+        limited_request["max_artifacts"] = 9
         with self.assertRaisesRegex(ValueError, "artifact count"):
             self.collect(output, adapter.validate_request_document(limited_request))
 
@@ -537,7 +567,7 @@ class GhidraOutputBoundaryTests(unittest.TestCase):
 
         entries = Entries()
         request = dict(self.request)
-        request["max_artifacts"] = 8
+        request["max_artifacts"] = 9
         with (
             mock.patch.object(adapter.os, "scandir", return_value=entries),
             self.assertRaisesRegex(ValueError, "artifact count"),
@@ -546,10 +576,10 @@ class GhidraOutputBoundaryTests(unittest.TestCase):
                 self.root,
                 adapter.validate_request_document(request),
             )
-        self.assertEqual(entries.count, 12)
+        self.assertEqual(entries.count, 14)
 
     def test_result_requires_decompilation_partial_warning(self) -> None:
-        records, warnings = self.collect(
+        records, warnings, program_archive = self.collect(
             self._write_valid_output(self.root / "valid")
         )
         result = {
@@ -569,6 +599,7 @@ class GhidraOutputBoundaryTests(unittest.TestCase):
                 name: self.request[name] for name in adapter._RESULT_LIMIT_FIELDS
             },
             "documents": records,
+            "program_archive": program_archive,
             "warnings": warnings,
         }
         validated = adapter.validate_result_document(result)

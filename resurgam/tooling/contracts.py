@@ -43,6 +43,14 @@ _ISOLATION_PROFILES = {
         ),
         "filesystem_scope": ("adapter", "exporter", "input", "request"),
     },
+    "ghidra-export-v2": {
+        "command": (
+            "/usr/local/bin/python3",
+            "-I",
+            "/opt/resurgam/adapter.py",
+        ),
+        "filesystem_scope": ("adapter", "exporter", "input", "output", "request"),
+    },
 }
 
 
@@ -196,6 +204,7 @@ class GhidraConfiguration:
     max_artifacts: int = 10_000
     max_document_bytes: int = 4 * 1024 * 1024
     max_total_bytes: int = 24 * 1024 * 1024
+    max_program_bytes: int = 128 * 1024 * 1024
     max_path_bytes: int = 4_096
     max_diagnostic_bytes: int = 1024 * 1024
 
@@ -204,14 +213,13 @@ class GhidraConfiguration:
     def __post_init__(self) -> None:
         _validate_sha256(self.exporter_sha256, "exporter_sha256")
         if self.ghidra_version != SUPPORTED_GHIDRA_VERSION:
-            raise ValueError(
-                f"ghidra_version must be {SUPPORTED_GHIDRA_VERSION}"
-            )
+            raise ValueError(f"ghidra_version must be {SUPPORTED_GHIDRA_VERSION}")
         for name, maximum in (
             ("analysis_timeout_seconds", 86_400),
             ("max_artifacts", 10_000),
             ("max_document_bytes", 16 * 1024 * 1024),
             ("max_total_bytes", 32 * 1024 * 1024),
+            ("max_program_bytes", 512 * 1024 * 1024),
             ("max_path_bytes", 4_096),
             ("max_diagnostic_bytes", 1024 * 1024),
         ):
@@ -224,8 +232,8 @@ class GhidraConfiguration:
                 raise ValueError(f"{name} must be between 1 and {maximum}")
         if self.max_document_bytes > self.max_total_bytes:
             raise ValueError("max_document_bytes cannot exceed max_total_bytes")
-        if self.max_artifacts < 8:
-            raise ValueError("max_artifacts must allow the eight required documents")
+        if self.max_artifacts < 9:
+            raise ValueError("max_artifacts must allow the nine required documents")
         if self.max_path_bytes < len("decompiled/index.json".encode("utf-8")):
             raise ValueError("max_path_bytes cannot represent required documents")
 
@@ -242,6 +250,7 @@ class GhidraConfiguration:
             "max_artifacts": self.max_artifacts,
             "max_document_bytes": self.max_document_bytes,
             "max_total_bytes": self.max_total_bytes,
+            "max_program_bytes": self.max_program_bytes,
             "max_path_bytes": self.max_path_bytes,
             "max_diagnostic_bytes": self.max_diagnostic_bytes,
         }
@@ -596,12 +605,8 @@ class ToolRunReceipt:
             status=record["status"],
             returncode=record["returncode"],
             timed_out=record["timed_out"],
-            stdout=ToolStreamReceipt.from_dict(
-                _mapping(record["stdout"], "stdout")
-            ),
-            stderr=ToolStreamReceipt.from_dict(
-                _mapping(record["stderr"], "stderr")
-            ),
+            stdout=ToolStreamReceipt.from_dict(_mapping(record["stdout"], "stdout")),
+            stderr=ToolStreamReceipt.from_dict(_mapping(record["stderr"], "stderr")),
             output_sha256=record["output_sha256"],
             isolation=ToolIsolationReceipt.from_dict(
                 _mapping(record["isolation"], "isolation")

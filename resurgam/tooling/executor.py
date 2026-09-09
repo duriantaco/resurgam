@@ -36,7 +36,11 @@ from resurgam.tooling.contracts import (
     ToolRunReceipt,
     ToolStreamReceipt,
 )
-from resurgam.tooling.ghidra_v1 import validate_result_document as validate_ghidra_result
+from resurgam.tooling.ghidra_v1 import (
+    PROGRAM_ARCHIVE_PATH,
+    PROGRAM_ARCHIVE_VOLUME_ROOT,
+    validate_result_document as validate_ghidra_result,
+)
 from resurgam.tooling.native_inventory_v1 import validate_result_document
 
 
@@ -50,11 +54,13 @@ _GHIDRA_ADAPTER_SOURCE = Path(__file__).with_name("ghidra_v1.py")
 _GHIDRA_EXPORTER_SOURCE = (
     Path(__file__).resolve().parents[2] / "ghidra_scripts" / "ExportProgram.java"
 )
-_GHIDRA_PROFILE = "ghidra-export-v1"
+_GHIDRA_PROFILE = "ghidra-export-v2"
 _CONTAINER_ADAPTER = "/opt/resurgam/adapter.py"
 _CONTAINER_EXPORTER = "/opt/resurgam/ExportProgram.java"
 _CONTAINER_INPUT = "/opt/resurgam/input"
 _CONTAINER_REQUEST = "/opt/resurgam/request.json"
+_CONTAINER_GHIDRA_OUTPUT = str(PROGRAM_ARCHIVE_VOLUME_ROOT)
+_CONTAINER_GHIDRA_ARCHIVE = str(PROGRAM_ARCHIVE_PATH)
 _CONTAINER_COMMAND = (
     "/usr/local/bin/python3",
     "-I",
@@ -69,6 +75,8 @@ _IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,511}\Z")
 _CONTROL_CAPTURE_BYTES = 64 * 1024
 _COPY_BYTES = 1024 * 1024
 _FAILURE_DIAGNOSTIC_BYTES = 4096
+_MINIMUM_DOCKER_CONTROL_TIMEOUT_SECONDS = 30.0
+_MAXIMUM_DOCKER_CONTROL_TIMEOUT_SECONDS = 300.0
 
 
 class ToolExecutorError(RuntimeError):
@@ -255,6 +263,7 @@ class ToolExecutor:
         self,
         artifact: Path,
         *,
+        program_archive: Path,
         expected_sha256: str,
         artifact_format: str,
         source_reference: str,
@@ -280,6 +289,10 @@ class ToolExecutor:
             raise ValueError("the isolated Ghidra adapter accepts only native formats")
         if not isinstance(configuration, GhidraConfiguration):
             raise TypeError("configuration must be GhidraConfiguration")
+        archive_destination = _validate_new_output_path(
+            Path(program_archive),
+            "Ghidra program archive",
+        )
 
         docker = self._docker_executable()
         self._preflight_docker(docker)
@@ -290,7 +303,7 @@ class ToolExecutor:
             profile=_GHIDRA_PROFILE,
             platform=SANDBOX_PLATFORM,
             command=_CONTAINER_COMMAND,
-            filesystem_scope=("adapter", "exporter", "input", "request"),
+            filesystem_scope=("adapter", "exporter", "input", "output", "request"),
         )
 
         with tempfile.TemporaryDirectory(prefix="resurgam-tool-") as directory:
@@ -344,6 +357,32 @@ class ToolExecutor:
                     raise ToolExecutorError(
                         "could not execute the isolated Ghidra analyser"
                     ) from error
+                outcome = self._ghidra_outcome(
+                    process,
+                    isolation=isolation,
+                    adapter_sha256=adapter_sha256,
+                    exporter_sha256=exporter_sha256,
+                    artifact_sha256=artifact_sha256,
+                    artifact_format=artifact_format,
+                    artifact_size=artifact_size,
+                    source_reference=source_reference,
+                    request=request,
+                    configuration=configuration,
+                    analysis_request_sha256=analysis_request_sha256,
+                    analysis_plan_sha256=analysis_plan_sha256,
+                    analyzer_metadata_sha256=analyzer_metadata_sha256,
+                )
+                if outcome.complete:
+                    assert outcome.result is not None
+                    self._retrieve_ghidra_archive(
+                        docker,
+                        container_name=container_name,
+                        run_id=run_id,
+                        staged_archive=root / "program.gzf",
+                        destination=archive_destination,
+                        record=outcome.result["program_archive"],
+                        maximum_bytes=configuration.max_program_bytes,
+                    )
             finally:
                 self._ensure_container_removed(
                     docker,
@@ -351,21 +390,7 @@ class ToolExecutor:
                     run_id=run_id,
                 )
 
-        return self._ghidra_outcome(
-            process,
-            isolation=isolation,
-            adapter_sha256=adapter_sha256,
-            exporter_sha256=exporter_sha256,
-            artifact_sha256=artifact_sha256,
-            artifact_format=artifact_format,
-            artifact_size=artifact_size,
-            source_reference=source_reference,
-            request=request,
-            configuration=configuration,
-            analysis_request_sha256=analysis_request_sha256,
-            analysis_plan_sha256=analysis_plan_sha256,
-            analyzer_metadata_sha256=analyzer_metadata_sha256,
-        )
+        return outcome
 
     def _native_inventory_outcome(
         self,
@@ -568,6 +593,7 @@ class ToolExecutor:
                     "max_artifacts": configuration.max_artifacts,
                     "max_document_bytes": configuration.max_document_bytes,
                     "max_total_bytes": configuration.max_total_bytes,
+                    "max_program_bytes": configuration.max_program_bytes,
                     "max_path_bytes": configuration.max_path_bytes,
                 },
             )
@@ -618,7 +644,9 @@ class ToolExecutor:
                 "the Docker daemon returned invalid platform metadata"
             ) from error
         if server_os != "linux":
-            raise ToolUnavailableError("the Docker daemon must provide Linux containers")
+            raise ToolUnavailableError(
+                "the Docker daemon must provide Linux containers"
+            )
 
     def _resolve_image(self, docker: str) -> str:
         with self._image_lock:
@@ -723,10 +751,19 @@ class ToolExecutor:
         )
         # RLIMIT_NPROC is host-UID-wide rather than container-wide. Keep the
         # process boundary on Docker's cgroup-scoped --pids-limit instead.
+        automatic_removal = ["--rm"] if profile == _NATIVE_PROFILE else []
+        output_volume = (
+            [
+                "--mount",
+                f"type=volume,dst={_CONTAINER_GHIDRA_OUTPUT}",
+            ]
+            if profile == _GHIDRA_PROFILE
+            else []
+        )
         command = [
             docker,
             "run",
-            "--rm",
+            *automatic_removal,
             "--name",
             container_name,
             "--label",
@@ -743,10 +780,7 @@ class ToolExecutor:
             "none",
             "--read-only",
             "--tmpfs",
-            (
-                "/tmp:rw,noexec,nosuid,nodev,"
-                f"size={self.limits.tmpfs_bytes},mode=1777"
-            ),
+            (f"/tmp:rw,noexec,nosuid,nodev,size={self.limits.tmpfs_bytes},mode=1777"),
             "--cap-drop",
             "ALL",
             "--security-opt",
@@ -791,12 +825,112 @@ class ToolExecutor:
             *exporter_mount,
             "--mount",
             f"type=bind,src={request_path},dst={_CONTAINER_REQUEST},readonly",
+            *output_volume,
             "--entrypoint",
             _CONTAINER_COMMAND[0],
             image_id,
             *_CONTAINER_COMMAND[1:],
         ]
         return command
+
+    def _retrieve_ghidra_archive(
+        self,
+        docker: str,
+        *,
+        container_name: str,
+        run_id: str,
+        staged_archive: Path,
+        destination: Path,
+        record: dict[str, Any],
+        maximum_bytes: int,
+    ) -> None:
+        timeout = max(30.0, min(self.limits.timeout_seconds, 300.0))
+        container_id = self._verified_container_id(
+            docker,
+            container_name=container_name,
+            run_id=run_id,
+            timeout=timeout,
+        )
+        try:
+            copied = self._run_control(
+                [
+                    docker,
+                    "cp",
+                    f"{container_id}:{_CONTAINER_GHIDRA_ARCHIVE}",
+                    str(staged_archive),
+                ],
+                timeout=timeout,
+            )
+        except ToolExecutorError as error:
+            raise ToolExecutorError(
+                "could not retrieve the native Ghidra program archive"
+            ) from error
+        if copied.timed_out:
+            raise ToolExecutorError("Ghidra program archive retrieval timed out")
+        if copied.returncode != 0 or copied.stdout.truncated or copied.stderr.truncated:
+            raise ToolExecutorError(
+                "Docker could not copy the native Ghidra program archive"
+            )
+        size, sha256 = _hash_regular_file(
+            staged_archive,
+            description="retrieved Ghidra program archive",
+            maximum_bytes=maximum_bytes,
+        )
+        if size != record.get("size") or sha256 != record.get("sha256"):
+            raise ToolExecutorError(
+                "retrieved Ghidra program archive does not match its adapter record"
+            )
+        published_sha256, published_size = _copy_regular_file(
+            staged_archive,
+            destination,
+        )
+        if published_size != size or published_sha256 != sha256:
+            raise ToolExecutorError(
+                "published Ghidra program archive changed during transfer"
+            )
+
+    def _verified_container_id(
+        self,
+        docker: str,
+        *,
+        container_name: str,
+        run_id: str,
+        timeout: float,
+    ) -> str:
+        try:
+            inspection = self._run_control(
+                [
+                    docker,
+                    "container",
+                    "inspect",
+                    "--format",
+                    '{{.Id}}|{{index .Config.Labels "org.resurgam.tool.run"}}',
+                    container_name,
+                ],
+                timeout=timeout,
+            )
+        except ToolExecutorError as error:
+            raise ToolExecutorError(
+                "cannot inspect the stopped Ghidra container"
+            ) from error
+        if inspection.timed_out:
+            raise ToolExecutorError("Ghidra container inspection timed out")
+        if inspection.returncode != 0 or inspection.stdout.truncated:
+            raise ToolExecutorError("cannot identify the stopped Ghidra container")
+        try:
+            rendered = inspection.stdout.prefix.decode("utf-8").strip()
+        except UnicodeDecodeError as error:
+            raise ToolExecutorError("Ghidra container identity was invalid") from error
+        fields = rendered.split("|")
+        if (
+            len(fields) != 2
+            or not re.fullmatch(r"[0-9a-f]{64}", fields[0])
+            or fields[1] != run_id
+        ):
+            raise ToolExecutorError(
+                "Ghidra container identity did not match the isolated run"
+            )
+        return fields[0]
 
     def _ensure_container_removed(
         self,
@@ -805,7 +939,18 @@ class ToolExecutor:
         container_name: str,
         run_id: str,
     ) -> None:
-        timeout = max(2.0, self.limits.termination_grace_seconds + 1.0)
+        # Removing an anonymous volume is a Docker-daemon operation, not a
+        # process termination grace period. Docker Desktop and remote daemons
+        # can legitimately spend several seconds committing that cleanup even
+        # after the container has exited, so retain a separate bounded control
+        # budget instead of treating a slow successful removal as a leak.
+        timeout = max(
+            _MINIMUM_DOCKER_CONTROL_TIMEOUT_SECONDS,
+            min(
+                float(self.limits.timeout_seconds),
+                _MAXIMUM_DOCKER_CONTROL_TIMEOUT_SECONDS,
+            ),
+        )
         inspect_command = [
             docker,
             "container",
@@ -838,13 +983,19 @@ class ToolExecutor:
             )
         try:
             removal = self._run_control(
-                [docker, "rm", "--force", container_name],
+                [docker, "rm", "--force", "--volumes", container_name],
                 timeout=timeout,
             )
         except ToolExecutorError as error:
             raise ToolCleanupError("cannot run forced container cleanup") from error
         if removal.timed_out:
             raise ToolCleanupError("forced container cleanup timed out")
+        if (
+            removal.returncode != 0
+            or removal.stdout.truncated
+            or removal.stderr.truncated
+        ):
+            raise ToolCleanupError("forced container and volume cleanup failed")
         try:
             verification = self._run_control(inspect_command, timeout=timeout)
         except ToolExecutorError as error:
@@ -963,6 +1114,69 @@ def _write_private_request(path: Path, value: dict[str, Any]) -> None:
         output.flush()
         os.fsync(output.fileno())
     path.chmod(0o444)
+
+
+def _validate_new_output_path(path: Path, description: str) -> Path:
+    selected = Path(path).expanduser()
+    if selected.name in {"", ".", ".."}:
+        raise ValueError(f"{description} destination must name a file")
+    try:
+        selected.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise ValueError(f"cannot inspect {description} destination") from error
+    else:
+        raise ValueError(f"{description} destination must not already exist")
+    try:
+        parent = selected.parent.resolve(strict=True)
+        parent_status = parent.lstat()
+    except OSError as error:
+        raise ValueError(f"{description} destination parent is unavailable") from error
+    if not stat.S_ISDIR(parent_status.st_mode) or stat.S_ISLNK(parent_status.st_mode):
+        raise ValueError(f"{description} destination parent must be a directory")
+    return parent / selected.name
+
+
+def _hash_regular_file(
+    path: Path,
+    *,
+    description: str,
+    maximum_bytes: int,
+) -> tuple[int, str]:
+    selected = Path(path)
+    try:
+        original = selected.lstat()
+    except OSError as error:
+        raise ToolExecutorError(f"cannot inspect {description}") from error
+    if stat.S_ISLNK(original.st_mode) or not stat.S_ISREG(original.st_mode):
+        raise ToolExecutorError(f"{description} must be a regular non-symlink file")
+    if original.st_size < 1 or original.st_size > maximum_bytes:
+        raise ToolExecutorError(f"{description} violates its byte bound")
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(selected, flags)
+    except OSError as error:
+        raise ToolExecutorError(f"cannot open {description}") from error
+    digest = hashlib.sha256()
+    try:
+        before = os.fstat(descriptor)
+        if _file_identity(original) != _file_identity(before):
+            raise ToolExecutorError(f"{description} changed before hashing")
+        remaining = before.st_size
+        while remaining:
+            chunk = os.read(descriptor, min(_COPY_BYTES, remaining))
+            if not chunk:
+                raise ToolExecutorError(f"{description} was truncated while hashing")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        after = os.fstat(descriptor)
+        if _file_identity(before) != _file_identity(after):
+            raise ToolExecutorError(f"{description} changed while hashing")
+    finally:
+        os.close(descriptor)
+    return before.st_size, digest.hexdigest()
 
 
 def _file_identity(value: os.stat_result) -> tuple[int, int, int, int, int, int]:

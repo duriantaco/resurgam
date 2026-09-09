@@ -28,6 +28,7 @@ from resurgam.tooling import ghidra_v1
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "shipping_calculator"
 _GHIDRA_IMAGE_ID = "sha256:" + ("d" * 64)
+_GHIDRA_PROGRAM_ARCHIVE = b"GZF standalone fixture\n"
 
 
 def _ghidra_tool_run(
@@ -47,6 +48,11 @@ def _ghidra_tool_run(
         truncated=False,
     )
     complete = result is not None
+    if complete:
+        archive = call.get("program_archive")
+        if not isinstance(archive, Path):
+            raise TypeError("fixture expected a program_archive destination")
+        archive.write_bytes(_GHIDRA_PROGRAM_ARCHIVE)
     configuration = call["configuration"]
     if not isinstance(configuration, GhidraConfiguration):
         raise TypeError("fixture expected a GhidraConfiguration")
@@ -83,8 +89,8 @@ def _ghidra_tool_run(
         isolation=ToolIsolationReceipt(
             image=image,
             image_id=_GHIDRA_IMAGE_ID,
-            profile="ghidra-export-v1",
-            filesystem_scope=("adapter", "exporter", "input", "request"),
+            profile="ghidra-export-v2",
+            filesystem_scope=("adapter", "exporter", "input", "output", "request"),
         ),
         returncode=0 if complete else 2,
         output_sha256=stable_digest(result) if complete else None,
@@ -278,7 +284,15 @@ class CLITests(unittest.TestCase):
         target_sha256 = hashlib.sha256(target.read_bytes()).hexdigest()
         output = self.root / "isolated-analysis"
         image = "registry.example/ghidra@sha256:" + ("a" * 64)
-        semantic_result: dict[str, object] = {"warnings": []}
+        semantic_result: dict[str, object] = {
+            "warnings": [],
+            "program_archive": {
+                "format": ghidra_v1.PROGRAM_ARCHIVE_FORMAT,
+                "path": ghidra_v1.PROGRAM_ARCHIVE_NAME,
+                "size": len(_GHIDRA_PROGRAM_ARCHIVE),
+                "sha256": hashlib.sha256(_GHIDRA_PROGRAM_ARCHIVE).hexdigest(),
+            },
+        }
         executors: list[mock.Mock] = []
         tool_runs: list[GhidraToolRun] = []
 
@@ -314,10 +328,17 @@ class CLITests(unittest.TestCase):
         ) -> dict[str, Path]:
             self.assertIs(value, semantic_result)
             self.assertEqual(kwargs["expected_sha256"], target_sha256)
+            archive = kwargs["program_archive"]
+            self.assertIsInstance(archive, Path)
             destination.mkdir(parents=True)
             binary = destination / "binary.json"
             binary.write_text("{}\n", encoding="utf-8")
-            return {"binary.json": binary}
+            program = destination / ghidra_v1.PROGRAM_ARCHIVE_NAME
+            program.write_bytes(Path(archive).read_bytes())
+            return {
+                "binary.json": binary,
+                ghidra_v1.PROGRAM_ARCHIVE_NAME: program,
+            }
 
         arguments = [
             "analyse",
@@ -365,6 +386,8 @@ class CLITests(unittest.TestCase):
         )
         artifact = output / result["ghidra"]["artifacts"][0]
         self.assertEqual(artifact.read_text(encoding="utf-8"), "{}\n")
+        program_archive = output / result["ghidra"]["program_archive"]["path"]
+        self.assertEqual(program_archive.read_bytes(), _GHIDRA_PROGRAM_ARCHIVE)
         self.assertEqual(tool_executor.call_count, 2)
         self.assertEqual(
             tool_executor.call_args.kwargs["limits"].open_files,

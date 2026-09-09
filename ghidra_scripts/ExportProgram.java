@@ -1,12 +1,13 @@
 // Export stable, machine-readable analysis artifacts for Resurgam.
 //
 // Run through analyzeHeadless with:
-//   -postScript ExportProgram.java <output-directory>
+//   -postScript ExportProgram.java <output-directory> <program-archive> <max-program-bytes>
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -51,9 +52,14 @@ public class ExportProgram extends GhidraScript {
     @Override
     protected void run() throws Exception {
         String[] arguments = getScriptArgs();
-        if (arguments.length != 1 || arguments[0].trim().isEmpty()) {
+        if (
+            arguments.length != 3 ||
+            arguments[0].trim().isEmpty() ||
+            arguments[1].trim().isEmpty() ||
+            arguments[2].trim().isEmpty()
+        ) {
             throw new IllegalArgumentException(
-                "ExportProgram.java requires exactly one output-directory argument"
+                "ExportProgram.java requires output-directory, program-archive, and max-program-bytes arguments"
             );
         }
         if (currentProgram == null) {
@@ -61,11 +67,24 @@ public class ExportProgram extends GhidraScript {
         }
 
         Path output = Path.of(arguments[0]).toAbsolutePath().normalize();
+        Path programArchive = Path.of(arguments[1]).toAbsolutePath().normalize();
+        long maxProgramBytes;
+        try {
+            maxProgramBytes = Long.parseLong(arguments[2]);
+        }
+        catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("max-program-bytes must be an integer");
+        }
+        if (maxProgramBytes < 1) {
+            throw new IllegalArgumentException("max-program-bytes must be positive");
+        }
         Path cfgDirectory = output.resolve("cfg");
         Path decompiledDirectory = output.resolve("decompiled");
+        Path disassemblyDirectory = output.resolve("disassembly");
         Path pcodeDirectory = output.resolve("pcode");
         Files.createDirectories(cfgDirectory);
         Files.createDirectories(decompiledDirectory);
+        Files.createDirectories(disassemblyDirectory);
         Files.createDirectories(pcodeDirectory);
 
         List<Function> functions = collectFunctions();
@@ -76,10 +95,33 @@ public class ExportProgram extends GhidraScript {
         writeJson(output.resolve("callgraph.json"), callGraphDocument(functions));
         exportCfg(functions, cfgDirectory);
         exportDecompiled(functions, decompiledDirectory);
+        exportDisassembly(functions, disassemblyDirectory);
         exportPcode(functions, pcodeDirectory);
+        // GhidraScript opens a transaction around run(). Packed-program export
+        // requires an unlocked domain object, so commit this read-only script's
+        // transaction before invoking the native GZF writer. The framework's
+        // final end(true) call becomes a no-op after this explicit end.
+        end(true);
+        exportProgramArchive(programArchive, maxProgramBytes);
         println(
-            "Resurgam exported " + functions.size() + " functions to " + output
+            "Resurgam exported " + functions.size() +
+            " functions to " + output +
+            " and a native Ghidra program archive to " + programArchive
         );
+    }
+
+    private void exportProgramArchive(Path destination, long maxProgramBytes)
+            throws Exception {
+        Files.deleteIfExists(destination);
+        currentProgram.saveToPackedFile(destination.toFile(), monitor);
+        if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Ghidra did not create a regular program archive");
+        }
+        long size = Files.size(destination);
+        if (size < 1 || size > maxProgramBytes) {
+            Files.deleteIfExists(destination);
+            throw new IOException("Ghidra program archive exceeded its byte bound");
+        }
     }
 
     private List<Function> collectFunctions() {
@@ -302,23 +344,26 @@ public class ExportProgram extends GhidraScript {
                 blockEntry.put("address_count", block.getNumAddresses());
                 blockEntry.put("flow_type", block.getFlowType().toString());
                 List<Map<String, Object>> destinations = new ArrayList<>();
+                Set<String> seenDestinations = new TreeSet<>();
                 CodeBlockReferenceIterator references =
                     block.getDestinations(monitor);
                 while (references.hasNext()) {
                     CodeBlockReference reference = references.next();
+                    String destinationAddress =
+                        addressString(reference.getDestinationAddress());
+                    String referentAddress =
+                        addressString(reference.getReferent());
+                    String destinationFlow = reference.getFlowType().toString();
+                    String destinationKey =
+                        destinationAddress + "\u0000" +
+                        destinationFlow + "\u0000" + referentAddress;
+                    if (!seenDestinations.add(destinationKey)) {
+                        continue;
+                    }
                     Map<String, Object> destination = new LinkedHashMap<>();
-                    destination.put(
-                        "address",
-                        addressString(reference.getDestinationAddress())
-                    );
-                    destination.put(
-                        "referent",
-                        addressString(reference.getReferent())
-                    );
-                    destination.put(
-                        "flow_type",
-                        reference.getFlowType().toString()
-                    );
+                    destination.put("address", destinationAddress);
+                    destination.put("referent", referentAddress);
+                    destination.put("flow_type", destinationFlow);
                     destinations.add(destination);
                 }
                 destinations.sort(
@@ -473,6 +518,63 @@ public class ExportProgram extends GhidraScript {
         writeJson(directory.resolve("index.json"), indexDocument);
     }
 
+    private void exportDisassembly(List<Function> functions, Path directory)
+            throws Exception {
+        List<Object> index = new ArrayList<>();
+        for (Function function : functions) {
+            monitor.checkCancelled();
+            List<Object> instructions = new ArrayList<>();
+            InstructionIterator iterator = currentProgram
+                .getListing()
+                .getInstructions(function.getBody(), true);
+            while (iterator.hasNext()) {
+                monitor.checkCancelled();
+                Instruction instruction = iterator.next();
+                Map<String, Object> instructionEntry = new LinkedHashMap<>();
+                instructionEntry.put(
+                    "address",
+                    addressString(instruction.getAddress())
+                );
+                instructionEntry.put("bytes", bytesHex(instruction.getBytes()));
+                instructionEntry.put(
+                    "mnemonic",
+                    instruction.getMnemonicString()
+                );
+                List<Object> operands = new ArrayList<>();
+                for (
+                    int operandIndex = 0;
+                    operandIndex < instruction.getNumOperands();
+                    operandIndex++
+                ) {
+                    String representation =
+                        instruction.getDefaultOperandRepresentation(operandIndex);
+                    operands.add(representation == null ? "" : representation);
+                }
+                instructionEntry.put("operands", operands);
+                instructionEntry.put("length", instruction.getLength());
+                instructionEntry.put(
+                    "flow_type",
+                    instruction.getFlowType().toString()
+                );
+                instructions.add(instructionEntry);
+            }
+
+            String fileName = functionId(function) + ".json";
+            Map<String, Object> artifact = document();
+            artifact.putAll(functionIdentity(function));
+            artifact.put("instructions", instructions);
+            writeJson(directory.resolve(fileName), artifact);
+
+            Map<String, Object> indexEntry = functionIdentity(function);
+            indexEntry.put("file", fileName);
+            indexEntry.put("instruction_count", instructions.size());
+            index.add(indexEntry);
+        }
+        Map<String, Object> indexDocument = document();
+        indexDocument.put("functions", index);
+        writeJson(directory.resolve("index.json"), indexDocument);
+    }
+
     private Map<String, Object> varnodeDocument(Varnode varnode) {
         if (varnode == null) {
             return null;
@@ -546,6 +648,17 @@ public class ExportProgram extends GhidraScript {
             ":0x" +
             Long.toUnsignedString(address.getOffset(), 16)
         );
+    }
+
+    private String bytesHex(byte[] values) {
+        char[] digits = "0123456789abcdef".toCharArray();
+        StringBuilder result = new StringBuilder(values.length * 2);
+        for (byte value : values) {
+            int selected = value & 0xff;
+            result.append(digits[selected >>> 4]);
+            result.append(digits[selected & 0x0f]);
+        }
+        return result.toString();
     }
 
     private String stringValue(Object value) {
