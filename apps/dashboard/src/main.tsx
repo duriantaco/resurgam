@@ -24,8 +24,9 @@ if (token === null || caseSlug === null) {
         <p className="eyebrow">Launch required</p>
         <h1>Open the workbench from Resurgam</h1>
         <p>
-          This dashboard needs a valid case and a process-bound launch token. Start it with the
-          <code>resurgam dashboard --case CASE</code> command instead of opening the files directly.
+          Start a software review with <code>resurgam dashboard --new-case NAME</code>, or reopen
+          one with <code>resurgam dashboard --case CASE</code>. Use the launch link printed by the
+          command.
         </p>
       </main>
     </StrictMode>,

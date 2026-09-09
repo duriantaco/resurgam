@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../../api/client";
 import { ApiProvider } from "../../api/context";
@@ -128,9 +128,133 @@ function page(items: readonly ComparisonRecord[]): PageEnvelope<ComparisonRecord
 afterEach(cleanup);
 
 describe("DecisionsView", () => {
+  it("puts supplied compatibility differences before static change explanations", async () => {
+    const client = {
+      getComparisons: vi.fn(async () =>
+        page([
+          {
+            ...COMPARISON,
+            verification: {
+              status: "differences-reported",
+              reports: [],
+              total_reports: 6,
+              truncated: true,
+            },
+          },
+        ]),
+      ),
+      getWorkflow: vi.fn(async () => ({ enabled: false })),
+    } as unknown as ApiClient;
+    render(
+      <ApiProvider client={client}>
+        <DecisionsView />
+      </ApiProvider>,
+    );
+    const outcome = await screen.findByRole("heading", {
+      name: "Supplied tests report different results",
+    });
+    const changes = screen.getByRole("heading", { name: "What changed and what to check" });
+    expect(
+      outcome.compareDocumentPosition(changes) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+  it("reloads attached reports after an import and loads workflow availability once", async () => {
+    const attached: ComparisonRecord = {
+      ...COMPARISON,
+      verification: { status: "not-tested", reports: [], total_reports: 0, truncated: false },
+    };
+    const client = {
+      getComparisons: vi
+        .fn()
+        .mockResolvedValueOnce(page([COMPARISON]))
+        .mockResolvedValue(page([attached])),
+      getWorkflow: vi.fn(async () => ({ enabled: true })),
+      importVerificationReport: vi.fn(async () => ({})),
+    } as unknown as ApiClient;
+    render(
+      <ApiProvider client={client}>
+        <DecisionsView />
+      </ApiProvider>,
+    );
+    await screen.findByRole("heading", { name: COMPARISON.label });
+    fireEvent.click(screen.getByText("Add a compatibility report"));
+    await waitFor(() => expect(screen.getByLabelText("Verification JSON report")).toBeEnabled());
+    const file = new File(["{}"], "verification.json");
+    fireEvent.change(screen.getByLabelText("Verification JSON report"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Import report" }));
+    expect(
+      await screen.findByRole("heading", { name: "No test cases were reported" }),
+    ).toBeVisible();
+    expect(client.getComparisons).toHaveBeenCalledTimes(2);
+    expect(client.getWorkflow).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `Compatibility report attached to ${COMPARISON.label}`,
+    );
+  });
+
+  it("keeps comparison reading available if workflow availability fails", async () => {
+    const client = {
+      getComparisons: vi.fn(async () => page([COMPARISON])),
+      getWorkflow: vi.fn(async () => {
+        throw new Error("unavailable");
+      }),
+    } as unknown as ApiClient;
+    render(
+      <ApiProvider client={client}>
+        <DecisionsView />
+      </ApiProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: COMPARISON.label })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Retry import availability" })).toBeVisible();
+    fireEvent.click(screen.getByText("Add a compatibility report"));
+    expect(screen.getByLabelText("Verification JSON report")).toBeDisabled();
+  });
+
+  it("aborts an in-progress import when its comparison page is replaced", async () => {
+    let resolve: (value: unknown) => void = () => {};
+    let signal: AbortSignal | undefined;
+    const client = {
+      getComparisons: vi
+        .fn()
+        .mockResolvedValueOnce({
+          ...page([COMPARISON]),
+          page: { limit: 10, returned: 1, next_cursor: "next" },
+        })
+        .mockResolvedValue(page([])),
+      getWorkflow: vi.fn(async () => ({ enabled: true })),
+      importVerificationReport: vi.fn((_id: string, _file: File, incoming: AbortSignal) => {
+        signal = incoming;
+        return new Promise((done) => {
+          resolve = done;
+        });
+      }),
+    } as unknown as ApiClient;
+    render(
+      <ApiProvider client={client}>
+        <DecisionsView />
+      </ApiProvider>,
+    );
+    await screen.findByRole("heading", { name: COMPARISON.label });
+    fireEvent.click(screen.getByText("Add a compatibility report"));
+    await waitFor(() => expect(screen.getByLabelText("Verification JSON report")).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("Verification JSON report"), {
+      target: { files: [new File(["{}"], "report.json")] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Import report" }));
+    fireEvent.click(screen.getByRole("button", { name: /next/i }));
+    await screen.findByText("No release comparison has been published");
+    expect(signal?.aborted).toBe(true);
+    await act(async () => resolve({}));
+    expect(client.getComparisons).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Compatibility report attached/)).not.toBeInTheDocument();
+  });
+
   it("renders an evidence-scoped comparison without implying safety or verification", async () => {
     const client = {
       getComparisons: vi.fn(async () => page([COMPARISON])),
+      getWorkflow: vi.fn(async () => ({ enabled: true })),
     } as unknown as ApiClient;
 
     render(
@@ -141,6 +265,12 @@ describe("DecisionsView", () => {
 
     expect(await screen.findByRole("heading", { name: "Release comparisons" })).toBeVisible();
     expect(await screen.findByRole("heading", { name: COMPARISON.label })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Package commands changed" })).toBeVisible();
+    expect(screen.getByText(/If your setup or build calls these commands/)).toBeVisible();
+    expect(screen.getByLabelText("Immutable comparison identifiers")).not.toBeVisible();
+    expect(screen.getByText(CHANGE_EVIDENCE_ID)).not.toBeVisible();
+    fireEvent.click(screen.getByText(/Before, after, and evidence/));
+    fireEvent.click(screen.getByText("Compared files, analysis scope, and publication details"));
     expect(screen.getByLabelText("Immutable comparison identifiers")).toBeVisible();
     expect(screen.getByText(REPORT_SHA256)).toBeVisible();
     expect(screen.getByText(COMPARISON.id)).toBeVisible();
@@ -149,17 +279,15 @@ describe("DecisionsView", () => {
     expect(screen.getByText(COMPARISON.baseline.label)).toBeVisible();
     expect(screen.getByText(COMPARISON.candidate.label)).toBeVisible();
     expect(screen.getByText("No scoped field delta observed")).toBeVisible();
-    expect(screen.getByText(/not automatically adjudicated/i)).toBeVisible();
     expect(screen.getByText(/does not answer the free-text review context/i)).toBeVisible();
     expect(screen.getByText("Comparable methodology")).toBeVisible();
     expect(screen.getAllByText("resurgam.ecosystem-manifest 2")).toHaveLength(2);
     expect(screen.getByText("Methodology not run")).toBeVisible();
-    expect(screen.getAllByText(/1 retained of 3 observed/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/512 B serialized/i)).toBeVisible();
-    expect(screen.getAllByText(/does not mean safe/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/dimension remains unknown/i)).toBeVisible();
-    expect(screen.getByRole("heading", { name: "Independent verification not run" })).toBeVisible();
-    expect(screen.getByText(/not proof of behavioral equivalence/i)).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Compatibility has not been checked here" }),
+    ).toBeVisible();
     expect(screen.getByText("No executable corpus was run.")).toBeVisible();
     expect(screen.getByText(NEXT_COMMAND)).toBeVisible();
     expect(screen.getByText(/additional changes were omitted/i)).toBeVisible();
@@ -174,6 +302,7 @@ describe("DecisionsView", () => {
   it("states that an absent publication is not a clean result", async () => {
     const client = {
       getComparisons: vi.fn(async () => page([])),
+      getWorkflow: vi.fn(async () => ({ enabled: false })),
     } as unknown as ApiClient;
 
     render(

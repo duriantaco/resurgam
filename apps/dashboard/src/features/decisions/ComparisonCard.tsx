@@ -10,6 +10,8 @@ import type {
 } from "../../api/types";
 import { Badge, type BadgeTone, toneForStatus } from "../../components/Badge";
 import { compactId, formatBytes, formatInteger, formatTimestamp } from "../../lib/display";
+import { CompatibilityPanel } from "./CompatibilityPanel";
+import { compatibilityOutcome, groupChanges } from "./explanations";
 
 const dispositionLabels: Readonly<Record<ComparisonDispositionStatus, string>> = {
   "observed-field-delta": "Observed scoped field delta",
@@ -34,127 +36,109 @@ const methodologyLabels: Readonly<Record<ComparisonMethodologyStatus, string>> =
   direct: "Direct artifact fields",
 };
 
-export function ComparisonCard({ comparison }: { readonly comparison: ComparisonRecord }) {
+export function ComparisonCard({
+  comparison,
+  baselineName,
+  candidateName,
+  importEnabled = false,
+  onImported = () => {},
+}: {
+  readonly comparison: ComparisonRecord;
+  readonly baselineName?: string | undefined;
+  readonly candidateName?: string | undefined;
+  readonly importEnabled?: boolean;
+  readonly onImported?: () => void;
+}) {
+  const groups = groupChanges(comparison.changes);
+  const differencesReported = compatibilityOutcome(comparison.verification) === "differences";
+  const compatibility = (
+    <CompatibilityPanel
+      comparisonId={comparison.id}
+      verification={comparison.verification}
+      importEnabled={importEnabled}
+      onImported={onImported}
+    />
+  );
   return (
     <article className="comparison-card" aria-labelledby={`comparison-${comparison.id}`}>
       <header className="comparison-card__header">
         <div>
-          <span className="record-card__kicker">Recorded comparison</span>
-          <h2 id={`comparison-${comparison.id}`}>{comparison.label}</h2>
+          <span className="record-card__kicker">Version review</span>
+          <h2 id={`comparison-${comparison.id}`}>
+            {baselineName && candidateName
+              ? `${baselineName} → ${candidateName}`
+              : comparison.label}
+          </h2>
           <p className="comparison-question">
-            <strong>
-              Review context · {comparison.question_status.replace("-", " ")} · not automatically
-              adjudicated
-            </strong>
+            <strong>Your review question</strong>
             {comparison.question}
+          </p>
+          <p className="muted-copy">
+            Use the changes and test results below to assess this question.
           </p>
         </div>
         <div className="comparison-card__run-status">
-          <Badge tone={toneForStatus(comparison.status)}>{comparison.status}</Badge>
+          <Badge tone={toneForStatus(comparison.status)}>{`${comparison.status} analysis`}</Badge>
           <time dateTime={comparison.created_at}>{formatTimestamp(comparison.created_at)}</time>
         </div>
       </header>
 
-      <section className="comparison-identifiers" aria-label="Immutable comparison identifiers">
-        <span>Immutable publication anchors</span>
-        <dl>
-          <div className="comparison-identifier-row">
-            <dt>Report SHA-256</dt>
-            <dd>
-              {comparison.report_sha256 === null ? (
-                "Not recorded"
-              ) : (
-                <code className="comparison-exact-id">{comparison.report_sha256}</code>
-              )}
-            </dd>
-          </div>
-          <div className="comparison-identifier-row">
-            <dt>Comparison entity</dt>
-            <dd>
-              <code className="comparison-exact-id">{comparison.id}</code>
-            </dd>
-          </div>
-        </dl>
-        <small>Exact identifiers are selectable for copy and case-record lookup.</small>
-      </section>
+      {differencesReported ? compatibility : null}
 
-      <section className="comparison-targets" aria-label="Compared artifacts">
-        <ArtifactReference label="Baseline" artifact={comparison.baseline} />
-        <span className="comparison-targets__arrow" aria-hidden="true">
-          →
-        </span>
-        <ArtifactReference label="Candidate" artifact={comparison.candidate} />
-      </section>
-
-      <section
-        className={`comparison-disposition comparison-disposition--${comparison.disposition.status}`}
-        aria-labelledby={`disposition-${comparison.id}`}
-      >
-        <span>Observed comparison outcome</span>
-        <h3 id={`disposition-${comparison.id}`}>
-          {dispositionLabels[comparison.disposition.status]}
-        </h3>
-        <p>{comparison.disposition.summary}</p>
-        <small>{comparison.disposition.caveat}</small>
-        <small className="comparison-question-caveat">
-          This outcome summarizes observed fields. It does not answer the free-text review context
-          or approve the candidate automatically.
-        </small>
-      </section>
-
-      <section className="comparison-section" aria-labelledby={`dimensions-${comparison.id}`}>
+      <section aria-labelledby={`changes-${comparison.id}`}>
         <div className="comparison-section__heading">
-          <div>
-            <span className="eyebrow">Comparison scope</span>
-            <h3 id={`dimensions-${comparison.id}`}>What was actually compared?</h3>
-          </div>
-          <span>{comparison.dimensions.length} dimensions</span>
+          <h3 id={`changes-${comparison.id}`}>What changed and what to check</h3>
+          <span>{formatInteger(comparison.changes.length)} recorded differences shown</span>
         </div>
-        {comparison.dimensions.length === 0 ? (
-          <p className="comparison-empty-warning">
-            No comparison dimensions were published. No change conclusion can be drawn.
-          </p>
-        ) : (
-          <div className="comparison-dimension-list">
-            {comparison.dimensions.map((dimension) => (
-              <Dimension key={dimension.id} dimension={dimension} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="comparison-section" aria-labelledby={`changes-${comparison.id}`}>
-        <div className="comparison-section__heading">
-          <div>
-            <span className="eyebrow">Evidence-linked delta</span>
-            <h3 id={`changes-${comparison.id}`}>Observed field deltas</h3>
-          </div>
-          <span>
-            {formatInteger(comparison.changes.length)} shown ·{" "}
-            {formatInteger(comparison.change_counts.retained)} retained of{" "}
-            {formatInteger(comparison.change_counts.observed)} observed
-          </span>
-        </div>
-        {comparison.changes.length === 0 ? (
+        {groups.length === 0 ? (
           <p className="muted-copy">
-            No changes are present in this bounded publication. Check its scope, methodology, and
-            coverage before interpreting this result.
+            {comparison.disposition.status === "no-observed-field-delta"
+              ? "The compared fields matched. Compatibility still depends on the behavior your application uses."
+              : "No field differences are available in this preview. Check the recorded scope and gaps before drawing a conclusion."}
           </p>
         ) : (
-          <ol className="comparison-change-list">
-            {comparison.changes.map((change) => (
-              <Change key={change.id} change={change} />
+          <div className="comparison-explanations">
+            {groups.map((group) => (
+              <article className="comparison-explanation" key={group.dimension}>
+                <h4>{group.title}</h4>
+                <p>{group.meaning}</p>
+                <p className="comparison-affected">
+                  <strong>Affected records:</strong>{" "}
+                  {group.changes
+                    .slice(0, 3)
+                    .map((change) => change.subject.label)
+                    .join(" · ")}
+                  {group.changes.length > 3
+                    ? ` · and ${formatInteger(group.changes.length - 3)} more`
+                    : ""}
+                </p>
+                <p>
+                  <strong>What to check:</strong> {group.check}
+                </p>
+                <details className="comparison-details">
+                  <summary>
+                    Before, after, and evidence · {formatInteger(group.changes.length)}{" "}
+                    {group.changes.length === 1 ? "record" : "records"}
+                  </summary>
+                  <ol className="comparison-change-list">
+                    {group.changes.map((change) => (
+                      <Change key={change.id} change={change} />
+                    ))}
+                  </ol>
+                </details>
+              </article>
             ))}
-          </ol>
+          </div>
         )}
         {comparison.change_counts.observed > comparison.change_counts.retained ? (
           <p className="comparison-truncation">
-            The immutable comparison retained {formatInteger(comparison.change_counts.retained)} of{" "}
+            The comparison retained {formatInteger(comparison.change_counts.retained)} of{" "}
             {formatInteger(comparison.change_counts.observed)} observed changes
             {comparison.change_counts.retained_serialized_bytes === null
               ? ""
               : ` (${formatBytes(comparison.change_counts.retained_serialized_bytes)} serialized)`}
-            ; additional changes were omitted by its deterministic report bounds.
+            ; additional changes were omitted by its report bounds. This preview cannot establish
+            every relevant change.
           </p>
         ) : null}
         {comparison.change_counts.retained > comparison.changes.length ? (
@@ -179,46 +163,95 @@ export function ComparisonCard({ comparison }: { readonly comparison: Comparison
         ) : null}
       </section>
 
-      <section
-        className="comparison-verification"
-        aria-labelledby={`verification-${comparison.id}`}
-      >
-        <div>
-          <span className="eyebrow">Independent behavior gate</span>
-          <h3 id={`verification-${comparison.id}`}>Independent verification not run</h3>
-        </div>
-        <Badge tone="warning">not run</Badge>
-        <p>
-          This record contains no independent differential-verification result. Static agreement or
-          a clean scoped diff is not proof of behavioral equivalence.
-        </p>
-      </section>
+      {differencesReported ? null : compatibility}
 
-      <section className="comparison-section" aria-labelledby={`next-steps-${comparison.id}`}>
-        <div className="comparison-section__heading">
-          <div>
-            <span className="eyebrow">Bounded follow-up</span>
-            <h3 id={`next-steps-${comparison.id}`}>Next defensible actions</h3>
+      <details className="comparison-details comparison-record-details">
+        <summary>Compared files, analysis scope, and publication details</summary>
+        <section className="comparison-targets" aria-label="Compared artifacts">
+          <ArtifactReference label="Baseline" artifact={comparison.baseline} name={baselineName} />
+          <span className="comparison-targets__arrow" aria-hidden="true">
+            →
+          </span>
+          <ArtifactReference
+            label="Candidate"
+            artifact={comparison.candidate}
+            name={candidateName}
+          />
+        </section>
+        <section className="comparison-identifiers" aria-label="Immutable comparison identifiers">
+          <span>Immutable publication anchors</span>
+          <dl>
+            <div className="comparison-identifier-row">
+              <dt>Report SHA-256</dt>
+              <dd>
+                {comparison.report_sha256 === null ? (
+                  "Not recorded"
+                ) : (
+                  <code className="comparison-exact-id">{comparison.report_sha256}</code>
+                )}
+              </dd>
+            </div>
+            <div className="comparison-identifier-row">
+              <dt>Comparison entity</dt>
+              <dd>
+                <code className="comparison-exact-id">{comparison.id}</code>
+              </dd>
+            </div>
+          </dl>
+          <small>Exact identifiers are selectable for copy and case-record lookup.</small>
+        </section>
+        <section
+          className={`comparison-disposition comparison-disposition--${comparison.disposition.status}`}
+          aria-labelledby={`disposition-${comparison.id}`}
+        >
+          <span>Recorded field comparison outcome</span>
+          <h3 id={`disposition-${comparison.id}`}>
+            {dispositionLabels[comparison.disposition.status]}
+          </h3>
+          <p>{comparison.disposition.summary}</p>
+          <small>{comparison.disposition.caveat}</small>
+          <small className="comparison-question-caveat">
+            This outcome summarizes observed fields. It does not answer the free-text review context
+            or approve the candidate automatically.
+          </small>
+        </section>
+        <section className="comparison-section" aria-labelledby={`dimensions-${comparison.id}`}>
+          <div className="comparison-section__heading">
+            <h3 id={`dimensions-${comparison.id}`}>What was actually compared?</h3>
+            <span>{comparison.dimensions.length} dimensions</span>
           </div>
-          <span>{comparison.next_steps.length} proposed</span>
-        </div>
-        {comparison.next_steps.length === 0 ? (
-          <p className="muted-copy">No next action was recorded with this comparison.</p>
-        ) : (
-          <ol className="comparison-next-steps">
-            {comparison.next_steps.map((step, index) => (
-              <li key={`${step.capability}:${step.command}`}>
-                <span>{String(index + 1).padStart(2, "0")}</span>
-                <div>
-                  <strong>{step.capability}</strong>
-                  <p>{step.reason}</p>
-                  <code>{step.command}</code>
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
+          {comparison.dimensions.length === 0 ? (
+            <p className="comparison-empty-warning">
+              No comparison dimensions were published. No change conclusion can be drawn.
+            </p>
+          ) : (
+            <div className="comparison-dimension-list">
+              {comparison.dimensions.map((dimension) => (
+                <Dimension key={dimension.id} dimension={dimension} />
+              ))}
+            </div>
+          )}
+        </section>
+        <section className="comparison-section" aria-labelledby={`next-steps-${comparison.id}`}>
+          <h3 id={`next-steps-${comparison.id}`}>Recorded follow-up suggestions</h3>
+          {comparison.next_steps.length === 0 ? (
+            <p className="muted-copy">No next action was recorded with this comparison.</p>
+          ) : (
+            <ol className="comparison-next-steps">
+              {comparison.next_steps.map((step, index) => (
+                <li key={`${step.capability}:${step.command}`}>
+                  <span>{String(index + 1).padStart(2, "0")}</span>
+                  <div>
+                    <strong>{step.capability}</strong>
+                    <p>{step.reason}</p>
+                    <code>{step.command}</code>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </details>
     </article>
   );
 }
@@ -226,14 +259,16 @@ export function ComparisonCard({ comparison }: { readonly comparison: Comparison
 function ArtifactReference({
   label,
   artifact,
+  name,
 }: {
   readonly label: string;
   readonly artifact: ComparisonArtifactReference;
+  readonly name?: string | undefined;
 }) {
   return (
     <section className="comparison-target" aria-label={`${label} artifact`}>
       <span>{label}</span>
-      <strong>{artifact.label}</strong>
+      <strong>{name ?? artifact.label}</strong>
       <dl>
         <div>
           <dt>Artifact SHA-256</dt>

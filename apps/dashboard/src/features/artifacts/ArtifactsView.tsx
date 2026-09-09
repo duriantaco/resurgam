@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback } from "react";
 import type { ApiClient } from "../../api/client";
-import type { PageEnvelope } from "../../api/types";
+import type { AnalysisRecord, PageEnvelope } from "../../api/types";
 import { type ApiResource, useApiResource } from "../../api/useApiResource";
+import type { ViewKey } from "../../app/routes";
 import { PageHeader } from "../../components/PageHeader";
 import { Pagination } from "../../components/Pagination";
 import { EmptyState, ErrorPanel, LoadingPanel } from "../../components/ResourceState";
@@ -11,7 +12,19 @@ import { ArtifactCard } from "./ArtifactCard";
 
 const PAGE_SIZE = 30;
 
-export function ArtifactsView() {
+export function ArtifactsView({
+  caseSlug,
+  onNavigate,
+  selectedArtifactId,
+  onSelectArtifact,
+  onOpenCodeAnalysis,
+}: {
+  readonly caseSlug: string;
+  readonly onNavigate: (view: ViewKey) => void;
+  readonly selectedArtifactId?: string | null;
+  readonly onSelectArtifact?: (id: string) => void;
+  readonly onOpenCodeAnalysis?: (analysis: AnalysisRecord) => void;
+}) {
   const artifactPages = useCursor();
   const analysisPages = useCursor();
   const loadArtifacts = useCallback(
@@ -30,9 +43,14 @@ export function ArtifactsView() {
   return (
     <div className="view-stack">
       <PageHeader
-        eyebrow="Immutable inputs"
-        title="Artifacts & analysis"
-        description="Inspect content-addressed inputs and the allowlisted summaries produced by their analyzers."
+        eyebrow="Supporting evidence"
+        title="Files & saved analyses"
+        description="Browse files across this case. Choose a file to read its explanation, or expand its saved technical evidence."
+        actions={
+          <button type="button" className="button" onClick={() => onNavigate("start")}>
+            Add a file
+          </button>
+        }
       />
       <PagedRecordSection
         title="Artifacts"
@@ -41,7 +59,21 @@ export function ArtifactsView() {
         pagination={artifactPages}
       >
         {artifacts.data?.items.map((artifact) => (
-          <ArtifactCard key={artifact.id} artifact={artifact} />
+          <div key={artifact.id} className="view-stack">
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={() => {
+                onSelectArtifact?.(artifact.id);
+                onNavigate("overview");
+              }}
+            >
+              {artifact.id === selectedArtifactId
+                ? "Read selected software summary"
+                : `Understand ${artifact.label}`}
+            </button>
+            <ArtifactCard artifact={artifact} />
+          </div>
         ))}
       </PagedRecordSection>
       <PagedRecordSection
@@ -51,7 +83,19 @@ export function ArtifactsView() {
         pagination={analysisPages}
       >
         {analyses.data?.items.map((analysis) => (
-          <AnalysisCard key={analysis.id} analysis={analysis} />
+          <AnalysisCard
+            key={analysis.id}
+            analysis={analysis}
+            caseSlug={caseSlug}
+            onOpenCode={() => {
+              if (onOpenCodeAnalysis !== undefined) {
+                onOpenCodeAnalysis(analysis);
+              } else {
+                if (analysis.artifact_id !== null) onSelectArtifact?.(analysis.artifact_id);
+                onNavigate("code");
+              }
+            }}
+          />
         ))}
       </PagedRecordSection>
     </div>

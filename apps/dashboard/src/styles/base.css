@@ -12,13 +12,14 @@ body {
   min-width: 320px;
   min-height: 100vh;
   color: var(--text);
-  background:
-    radial-gradient(circle at 75% -20%, rgb(77 217 232 / 7%), transparent 38rem), var(--bg);
+  background: var(--bg);
+  line-height: 1.5;
 }
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -52,6 +53,8 @@ h1 {
   font-size: clamp(1.8rem, 3vw, 2.65rem);
   line-height: 1.05;
   letter-spacing: -0.045em;
+  font-family: var(--display);
+  font-weight: 400;
 }
 
 h2 {
@@ -68,9 +71,8 @@ h3 {
 h4 {
   margin-bottom: 0.65rem;
   color: var(--text-soft);
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.9rem;
+  letter-spacing: 0;
 }
 
 code,
@@ -79,18 +81,16 @@ pre {
 }
 
 code {
-  color: #c9e4eb;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
 .eyebrow {
   margin-bottom: 0.55rem;
-  color: var(--cyan);
-  font-family: var(--mono);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .muted-copy {
@@ -106,9 +106,9 @@ code {
   left: 0.75rem;
   padding: 0.65rem 0.9rem;
   border-radius: var(--radius-sm);
-  color: var(--bg);
-  background: var(--cyan);
-  font-weight: 700;
+  color: var(--surface-0);
+  background: var(--text);
+  font-weight: 600;
   transform: translateY(-160%);
 }
 
@@ -122,8 +122,7 @@ code {
   padding: clamp(1.5rem, 5vw, 3rem);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  box-shadow: var(--shadow);
+  background: var(--surface-0);
 }
 
 .bootstrap-error p:not(.eyebrow) {

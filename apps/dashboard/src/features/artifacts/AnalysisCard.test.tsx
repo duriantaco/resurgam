@@ -30,17 +30,22 @@ const ANALYSIS: AnalysisRecord = {
     status: "complete",
     version: "12.1.2",
     receipt_sha256: "f".repeat(64),
+    native_program: true,
     warnings: [],
   },
 };
 
 describe("AnalysisCard", () => {
-  it("shows projected analyzer status and the verified semantic explorer", () => {
-    render(<AnalysisCard analysis={ANALYSIS} />);
+  it("shows projected analyzer status and the native Ghidra handoff", () => {
+    render(<AnalysisCard analysis={ANALYSIS} caseSlug="native-review" onOpenCode={() => {}} />);
 
     expect(screen.getByText("native.inventory.v1")).toBeInTheDocument();
     expect(screen.getByText("12.1.2")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open explorer" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Inspect verified code and case evidence" }),
+    ).toBeEnabled();
+    expect(screen.getByText(/resurgam ghidra open --case native-review/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open explorer" })).not.toBeInTheDocument();
   });
 
   it("shows package declarations, tools, commands, and their evidence limits", () => {
@@ -124,7 +129,7 @@ describe("AnalysisCard", () => {
       },
     };
 
-    render(<AnalysisCard analysis={ecosystemAnalysis} />);
+    render(<AnalysisCard analysis={ecosystemAnalysis} caseSlug="native-review" />);
 
     expect(screen.getByRole("region", { name: "Declared package metadata" })).toBeInTheDocument();
     expect(screen.getByText("owned-ui")).toBeInTheDocument();

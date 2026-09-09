@@ -1,0 +1,204 @@
+.integrations-view {
+  display: grid;
+  gap: 1.5rem;
+  min-width: 0;
+}
+
+.integration-intro {
+  max-width: 80ch;
+  color: var(--text-soft);
+  line-height: 1.7;
+  font-size: 0.86rem;
+}
+
+.integration-intro p:first-child {
+  margin-top: 0;
+  color: var(--text);
+}
+
+.integration-intro p:last-child {
+  margin-bottom: 0;
+}
+
+.integration-actions {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+.integration-panel,
+.integration-record {
+  min-width: 0;
+  padding: 1.2rem 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.integration-panel h2,
+.integrations-view > section h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.integration-panel h3,
+.integration-record h3 {
+  font-size: 0.95rem;
+}
+
+.integration-panel p,
+.integration-record p {
+  line-height: 1.6;
+  font-size: 0.85rem;
+}
+
+.integration-panel form,
+.integration-search {
+  display: grid;
+  gap: 0.65rem;
+  font-size: 0.8rem;
+}
+
+.integration-panel :where(form) .button {
+  justify-self: start;
+  margin-top: 0.4rem;
+}
+
+.integration-panel input,
+.integration-panel select,
+.integration-search input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding: 0.6rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-0);
+  font: inherit;
+}
+
+.integration-help,
+.integration-text-list {
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  line-height: 1.7;
+}
+
+.integration-panel form .integration-help {
+  margin: 0 0 0.6rem;
+}
+
+.integration-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.integration-counts p {
+  margin: 0;
+  flex: 1 1 12rem;
+}
+
+.integration-counts span {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.integration-counts strong {
+  display: block;
+  color: var(--text);
+  font-size: 1.5rem;
+  font-weight: 500;
+}
+
+.integration-feedback,
+.integration-limit {
+  margin: 0;
+  padding: 0.85rem 0;
+  border-top: 1px solid var(--line-strong);
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.integration-empty {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  line-height: 1.7;
+}
+
+.integration-records {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.integration-record-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.integration-record-heading h3 {
+  margin: 0;
+}
+
+.integration-record-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+}
+
+.integration-record details {
+  margin-top: 0.85rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+}
+
+.integration-record summary,
+.integration-coverage summary {
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.integration-record dl,
+.integration-evidence {
+  font-size: 0.74rem;
+  line-height: 1.7;
+}
+
+.integration-record dd {
+  margin: 0 0 0.7rem;
+  color: var(--text-soft);
+  font-family: var(--mono);
+}
+
+.integration-evidence ul {
+  font-family: var(--mono);
+}
+
+@media (max-width: 780px) {
+  .integration-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .integration-panel .button,
+  .integration-panel form .button {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
