@@ -190,9 +190,16 @@ def _ghidra_result(
                 "max_artifacts": configuration.max_artifacts,
                 "max_document_bytes": configuration.max_document_bytes,
                 "max_total_bytes": configuration.max_total_bytes,
+                "max_program_bytes": configuration.max_program_bytes,
                 "max_path_bytes": configuration.max_path_bytes,
             },
             "documents": records,
+            "program_archive": {
+                "format": ghidra_v1.PROGRAM_ARCHIVE_FORMAT,
+                "path": ghidra_v1.PROGRAM_ARCHIVE_NAME,
+                "size": len(b"GZF case fixture\n"),
+                "sha256": hashlib.sha256(b"GZF case fixture\n").hexdigest(),
+            },
             "warnings": warnings,
         }
     )
@@ -207,6 +214,10 @@ class _OwnedGhidraExecutor(_OwnedNativeExecutor):
             raise TypeError("expected GhidraConfiguration")
         source_reference = str(values["source_reference"])
         artifact_format = str(values["artifact_format"])
+        program_archive = values["program_archive"]
+        if not isinstance(program_archive, Path):
+            raise TypeError("expected a program archive destination")
+        program_archive.write_bytes(b"GZF case fixture\n")
         request = configuration.request(
             source_reference=source_reference,
             artifact_sha256=str(values["expected_sha256"]),
@@ -243,8 +254,14 @@ class _OwnedGhidraExecutor(_OwnedNativeExecutor):
             isolation=ToolIsolationReceipt(
                 image=self.image,
                 image_id="sha256:" + "a" * 64,
-                profile="ghidra-export-v1",
-                filesystem_scope=("adapter", "exporter", "input", "request"),
+                profile="ghidra-export-v2",
+                filesystem_scope=(
+                    "adapter",
+                    "exporter",
+                    "input",
+                    "output",
+                    "request",
+                ),
             ),
             returncode=0,
             output_sha256=stable_digest(result),
@@ -1080,11 +1097,7 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 archive.writestr("demo_pkg/__init__.py", b"VALUE = 1\n")
                 archive.writestr(
                     f"{root}/METADATA",
-                    (
-                        "Metadata-Version: 2.1\n"
-                        "Name: Demo_Pkg\n"
-                        f"Version: {version}\n"
-                    ),
+                    (f"Metadata-Version: 2.1\nName: Demo_Pkg\nVersion: {version}\n"),
                 )
                 archive.writestr(f"{root}/WHEEL", wheel_document)
 
@@ -1171,8 +1184,7 @@ class IntelligenceOperationsTests(unittest.TestCase):
                 for link in tampered_graph["evidence_links"]["relationships"]
                 if not (
                     link["relationship_id"] == contains_id
-                    and link["evidence_id"]
-                    == baseline_decomposition["observation_id"]
+                    and link["evidence_id"] == baseline_decomposition["observation_id"]
                 )
             ]
 
@@ -1946,11 +1958,11 @@ class IntelligenceOperationsTests(unittest.TestCase):
             self.assertEqual(ghidra_tool_run["analyzer"], "ghidra.headless")
             self.assertEqual(
                 ghidra_tool_run["receipt"]["isolation"]["profile"],
-                "ghidra-export-v1",
+                "ghidra-export-v2",
             )
             self.assertEqual(
                 ghidra_tool_run["receipt"]["isolation"]["filesystem_scope"],
-                ["adapter", "exporter", "input", "request"],
+                ["adapter", "exporter", "input", "output", "request"],
             )
             self.assertTrue(ghidra_tool_run["receipt"]["isolation"]["network_disabled"])
             self.assertEqual(
@@ -2086,7 +2098,7 @@ class IntelligenceOperationsTests(unittest.TestCase):
             self.assertEqual(receipt["status"], "failed")
             self.assertEqual(
                 receipt["isolation"]["profile"],
-                "ghidra-export-v1",
+                "ghidra-export-v2",
             )
             self.assertTrue(receipt["timed_out"])
             self.assertEqual(

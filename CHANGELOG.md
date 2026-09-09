@@ -52,6 +52,32 @@ but the Python and command-line APIs may change between minor releases.
 - Isolated Ghidra case and standalone CLI routes with exact request/plan/image/
   exporter binding, failed-run evidence, per-function partial-decompilation
   reporting, and image-ID-backed native-graph provenance.
+- Native Ghidra desktop handoff: isolated runs now retain a bounded,
+  digest-verified `program.gzf` through a disposable anonymous Docker volume;
+  `resurgam ghidra open` verifies case evidence,
+  imports it into a separate mutable 12.1.2 project, and launches the official
+  desktop UI. A packaged Java/Swing extension adds a native, dockable
+  **Resurgam Results** provider for findings, graph records, evidence, stable
+  subjects, claims, coverage, and provenance, including CodeBrowser address
+  navigation.
+- A first-class, read-only **Code evidence** dashboard workspace for verified
+  Ghidra functions, decompilation, bounded disassembly, CFG, and p-code, joined
+  to Resurgam graph entities, assessed findings, cited observations, source
+  document digests, and native desktop handoff. It deliberately omits editing,
+  retyping, patching, debugging, and arbitrary analyser-file access.
+- A task-oriented software-review home and navigation model that states the
+  review question, prioritises unresolved assessed findings, and guides the
+  analyst from claim to exact code to remaining uncertainty.
+- An optional evidence-grounded **Ask Resurgam** panel for every review page,
+  backed by an OS-keyring credential, fixed-host no-tool Responses API client,
+  typed server-resolved context, strict structured output, mapped source IDs,
+  bounded follow-up history, plain-text rendering, and no case mutation or
+  automatic provider call.
+- A native Swing **Ask** tab in the Ghidra extension that follows the active
+  function, uses the same bounded assistant backend through an authenticated
+  process-bound loopback helper, keeps the provider key out of Ghidra, binds
+  results and context to the exact artifact SHA-256, and tears the helper down
+  when the program changes.
 - Deterministic native-analysis graph normalisation for functions, imports,
   strings, call edges, and control flow, with manifest-verified source files,
   per-object provenance, evidence links, hard graph bounds, and no behavioural

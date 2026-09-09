@@ -1,0 +1,137 @@
+{
+  "cases": [
+    {
+      "case_id": "case-000000-44136fa355b3",
+      "clone_observation_digest": "d597a304a5920252dd69ea6b1aab7598dd4d84fda0a633228112f5b7388c5c91",
+      "comparison": {
+        "equivalent": false,
+        "filesystem_match": true,
+        "mismatches": [
+          {
+            "clone": {
+              "error": "timeout is required"
+            },
+            "detail": "Parsed JSON values differ.",
+            "dimension": "structured_output",
+            "original": {
+              "timeout": 30
+            }
+          },
+          {
+            "clone": {
+              "ambiguous": false,
+              "exit_code": 2,
+              "kind": "exit",
+              "oom_killed": false,
+              "signal": null,
+              "signal_name": null,
+              "timed_out": false
+            },
+            "detail": "Termination differs or Docker reported a status that cannot be distinguished from signal termination.",
+            "dimension": "termination",
+            "original": {
+              "ambiguous": false,
+              "exit_code": 0,
+              "kind": "exit",
+              "oom_killed": false,
+              "signal": null,
+              "signal_name": null,
+              "timed_out": false
+            }
+          }
+        ],
+        "raw_stdout_match": false,
+        "stderr_match": true,
+        "structured_output_match": false,
+        "termination_match": false
+      },
+      "input_value": {},
+      "matched": false,
+      "origin": "provided",
+      "original_observation_digest": "2c30ff00bb0fa03ad8ba4af055e0e53dfaf206343dafba4a64bd01de7152667b"
+    },
+    {
+      "case_id": "case-000001-2e134e47e356",
+      "clone_observation_digest": "1037533c38ca15097880a1afd29e5d2708cd95cb9fbdb8ffb4c75c77191b685b",
+      "comparison": {
+        "equivalent": true,
+        "filesystem_match": true,
+        "mismatches": [],
+        "raw_stdout_match": true,
+        "stderr_match": true,
+        "structured_output_match": true,
+        "termination_match": true
+      },
+      "input_value": {
+        "timeout": 30
+      },
+      "matched": true,
+      "origin": "provided",
+      "original_observation_digest": "1c4ee22c7a984a41d3bfbc17cc7d3ab6a5b8bf2436d591acb74e2ad91fb70325"
+    },
+    {
+      "case_id": "case-000002-1b03827a014f",
+      "clone_observation_digest": "0ec318aed7c1cfbcdb5a14c4e23325f85792c54ec2550d3abce6ff3bbd5a39d2",
+      "comparison": {
+        "equivalent": true,
+        "filesystem_match": true,
+        "mismatches": [],
+        "raw_stdout_match": true,
+        "stderr_match": true,
+        "structured_output_match": true,
+        "termination_match": true
+      },
+      "input_value": {
+        "timeout": 1
+      },
+      "matched": true,
+      "origin": "provided",
+      "original_observation_digest": "abd9393bf8682ba82767598a33bea5606471105193afb8b9559042cb1ee56265"
+    },
+    {
+      "case_id": "case-000003-fcfd2bc2a214",
+      "clone_observation_digest": "4e72f775d763c8dd80dd881171345079d7f419930871c61afe86c2fdbae99c7c",
+      "comparison": {
+        "equivalent": true,
+        "filesystem_match": true,
+        "mismatches": [],
+        "raw_stdout_match": true,
+        "stderr_match": true,
+        "structured_output_match": true,
+        "termination_match": true
+      },
+      "input_value": {
+        "timeout": 0
+      },
+      "matched": true,
+      "origin": "provided",
+      "original_observation_digest": "0f902763a3834caba4118981660b282bfba6996dab83cacb1da3a397c357bbe2"
+    }
+  ],
+  "clone_sha256": "3379a0f61a5324c20eba535531f47a00d4a82208eab2e5b0e857a50f9a5ff776",
+  "coverage": {
+    "available": false,
+    "reason": "No dynamic coverage backend was selected."
+  },
+  "original_sha256": "0ea5b6a3c58325646402e463dc1604469ad0f35a9b6e17cbc9c96f08a735aae5",
+  "policy": {
+    "compare_exit": true,
+    "compare_filesystem": true,
+    "compare_stderr": true,
+    "compare_stdout": true,
+    "require_raw_stdout_when_json": false,
+    "structured_json": true
+  },
+  "schema_version": 1,
+  "summary": {
+    "behavioural_confidence": 0.75,
+    "cases": 4,
+    "confidence_scope": "observed probes only",
+    "generated_probes": 0,
+    "known_mismatches": 1,
+    "matched": 3,
+    "observed_agreement": 0.75,
+    "unexplored_regions": 0
+  },
+  "unexplored_regions": []
+}

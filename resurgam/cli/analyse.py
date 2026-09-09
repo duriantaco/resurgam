@@ -164,76 +164,87 @@ def _analyse_with_isolated_ghidra(
         if registration.metadata.name == "ghidra.headless"
     )
     source_reference = f"sha256:{expected_sha256}"
-    tool_run = ToolExecutor(image=image, limits=tool_limits).run_ghidra(
-        target,
-        expected_sha256=expected_sha256,
-        artifact_format=artifact_format,
-        source_reference=source_reference,
-        analysis_request_sha256=request.digest,
-        analysis_plan_sha256=plan.digest,
-        analyzer_metadata_sha256=candidate.metadata_sha256,
-        configuration=configuration,
-    )
-    _validate_ghidra_tool_binding(
-        tool_run,
-        artifact_sha256=expected_sha256,
-        artifact_size=artifact_size,
-        source_reference=source_reference,
-        request=request,
-        plan_sha256=plan.digest,
-        analyzer_name=candidate.name,
-        analyzer_version=candidate.version,
-        analyzer_metadata_sha256=candidate.metadata_sha256,
-        configuration=configuration,
-        limits=tool_limits,
-        image=image,
-    )
-    receipt_path = _publish_digest_document(
-        output / "receipts",
-        tool_run.receipt.to_dict(),
-        expected_sha256=tool_run.receipt.digest,
-    )
-    if not tool_run.complete or tool_run.result is None:
-        raise ValueError(
-            "isolated Ghidra analysis failed: "
-            f"{tool_run.receipt.reason or 'unknown failure'} "
-            f"(receipt sha256:{tool_run.receipt.digest} at {receipt_path})"
+    with tempfile.TemporaryDirectory(prefix="resurgam-ghidra-transfer-") as directory:
+        program_archive = Path(directory) / ghidra_v1.PROGRAM_ARCHIVE_NAME
+        tool_run = ToolExecutor(image=image, limits=tool_limits).run_ghidra(
+            target,
+            program_archive=program_archive,
+            expected_sha256=expected_sha256,
+            artifact_format=artifact_format,
+            source_reference=source_reference,
+            analysis_request_sha256=request.digest,
+            analysis_plan_sha256=plan.digest,
+            analyzer_metadata_sha256=candidate.metadata_sha256,
+            configuration=configuration,
         )
+        _validate_ghidra_tool_binding(
+            tool_run,
+            artifact_sha256=expected_sha256,
+            artifact_size=artifact_size,
+            source_reference=source_reference,
+            request=request,
+            plan_sha256=plan.digest,
+            analyzer_name=candidate.name,
+            analyzer_version=candidate.version,
+            analyzer_metadata_sha256=candidate.metadata_sha256,
+            configuration=configuration,
+            limits=tool_limits,
+            image=image,
+        )
+        receipt_path = _publish_digest_document(
+            output / "receipts",
+            tool_run.receipt.to_dict(),
+            expected_sha256=tool_run.receipt.digest,
+        )
+        if not tool_run.complete or tool_run.result is None:
+            raise ValueError(
+                "isolated Ghidra analysis failed: "
+                f"{tool_run.receipt.reason or 'unknown failure'} "
+                f"(receipt sha256:{tool_run.receipt.digest} at {receipt_path})"
+            )
 
-    materialised = _materialise_content_addressed_result(
-        tool_run.result,
-        output / "ghidra" / "sha256",
-        result_sha256=tool_run.receipt.output_sha256,
-        expected_sha256=expected_sha256,
-        expected_size=artifact_size,
-        expected_source_reference=source_reference,
-        artifact_format=artifact_format,
-        configuration=configuration,
-    )
-    partial = any(
-        warning.startswith(_GHIDRA_DECOMPILATION_WARNING)
-        for warning in tool_run.result["warnings"]
-    )
-    return {
-        "selected": True,
-        "available": True,
-        "status": "partial" if partial else "complete",
-        "analyzer": metadata.to_dict(),
-        "configuration": configuration.to_dict(),
-        "request": request.to_dict(),
-        "plan": plan.to_dict(),
-        "image": tool_run.receipt.isolation.image,
-        "image_id": tool_run.receipt.isolation.image_id,
-        "isolated": True,
-        "receipt_sha256": tool_run.receipt.digest,
-        "receipt_path": receipt_path.relative_to(output).as_posix(),
-        "output_sha256": tool_run.receipt.output_sha256,
-        "artifacts": [
-            path.relative_to(output).as_posix()
-            for path in sorted(materialised.values())
-        ],
-        "warnings": list(tool_run.receipt.warnings),
-    }
+        materialised = _materialise_content_addressed_result(
+            tool_run.result,
+            output / "ghidra" / "sha256",
+            program_archive=program_archive,
+            result_sha256=tool_run.receipt.output_sha256,
+            expected_sha256=expected_sha256,
+            expected_size=artifact_size,
+            expected_source_reference=source_reference,
+            artifact_format=artifact_format,
+            configuration=configuration,
+        )
+        partial = any(
+            warning.startswith(_GHIDRA_DECOMPILATION_WARNING)
+            for warning in tool_run.result["warnings"]
+        )
+        archive_record = {
+            **tool_run.result["program_archive"],
+            "path": materialised[ghidra_v1.PROGRAM_ARCHIVE_NAME]
+            .relative_to(output)
+            .as_posix(),
+        }
+        return {
+            "selected": True,
+            "available": True,
+            "status": "partial" if partial else "complete",
+            "analyzer": metadata.to_dict(),
+            "configuration": configuration.to_dict(),
+            "request": request.to_dict(),
+            "plan": plan.to_dict(),
+            "image": tool_run.receipt.isolation.image,
+            "image_id": tool_run.receipt.isolation.image_id,
+            "isolated": True,
+            "receipt_sha256": tool_run.receipt.digest,
+            "receipt_path": receipt_path.relative_to(output).as_posix(),
+            "output_sha256": tool_run.receipt.output_sha256,
+            "program_archive": archive_record,
+            "artifacts": [
+                path.relative_to(output).as_posix()
+                for path in sorted(materialised.values())
+            ],
+            "warnings": list(tool_run.receipt.warnings),
+        }
 
 
 def _validate_ghidra_tool_binding(
@@ -280,12 +291,13 @@ def _validate_ghidra_tool_binding(
     ]
     if receipt.isolation.image != image:
         mismatches.append("isolation.image")
-    if receipt.isolation.profile != "ghidra-export-v1":
+    if receipt.isolation.profile != "ghidra-export-v2":
         mismatches.append("isolation.profile")
     if receipt.isolation.filesystem_scope != (
         "adapter",
         "exporter",
         "input",
+        "output",
         "request",
     ):
         mismatches.append("isolation.filesystem_scope")
@@ -307,6 +319,7 @@ def _validate_ghidra_tool_binding(
                 "max_artifacts": configuration.max_artifacts,
                 "max_document_bytes": configuration.max_document_bytes,
                 "max_total_bytes": configuration.max_total_bytes,
+                "max_program_bytes": configuration.max_program_bytes,
                 "max_path_bytes": configuration.max_path_bytes,
             },
         )
@@ -320,6 +333,7 @@ def _materialise_content_addressed_result(
     result: dict[str, Any],
     root: Path,
     *,
+    program_archive: Path,
     result_sha256: str | None,
     expected_sha256: str,
     expected_size: int,
@@ -339,6 +353,7 @@ def _materialise_content_addressed_result(
         staged_paths = ghidra_v1.materialise_result(
             result,
             staged,
+            program_archive=program_archive,
             expected_sha256=expected_sha256,
             expected_size=expected_size,
             expected_source_reference=expected_source_reference,
@@ -349,6 +364,7 @@ def _materialise_content_addressed_result(
                 "max_artifacts": configuration.max_artifacts,
                 "max_document_bytes": configuration.max_document_bytes,
                 "max_total_bytes": configuration.max_total_bytes,
+                "max_program_bytes": configuration.max_program_bytes,
                 "max_path_bytes": configuration.max_path_bytes,
             },
         )
@@ -357,7 +373,9 @@ def _materialise_content_addressed_result(
                 staged,
                 destination,
                 max_entries=configuration.max_artifacts * 2 + 16,
-                max_bytes=configuration.max_total_bytes,
+                max_bytes=(
+                    configuration.max_total_bytes + configuration.max_program_bytes
+                ),
             )
         else:
             try:
@@ -369,7 +387,9 @@ def _materialise_content_addressed_result(
                     staged,
                     destination,
                     max_entries=configuration.max_artifacts * 2 + 16,
-                    max_bytes=configuration.max_total_bytes,
+                    max_bytes=(
+                        configuration.max_total_bytes + configuration.max_program_bytes
+                    ),
                 )
     return {
         relative: destination.joinpath(*Path(relative).parts)

@@ -14,6 +14,7 @@ from resurgam.tooling import (
     ToolCleanupError,
     ToolExecutionLimits,
     ToolExecutor,
+    ToolExecutorError,
     ToolRunReceipt,
     ToolUnavailableError,
 )
@@ -22,7 +23,9 @@ from resurgam.tooling.native_inventory_v1 import analyse_path
 
 
 _IMAGE_ID = "sha256:" + "d" * 64
+_CONTAINER_ID = "e" * 64
 _MISSING = b"Error: No such container: resurgam-tool-fixture\n"
+_PROGRAM_ARCHIVE = b"GZF isolated program archive\n"
 
 
 def _process(
@@ -55,10 +58,10 @@ def _mount_sources(command: list[str]) -> dict[str, Path]:
         if value != "--mount":
             continue
         fields = dict(
-            item.split("=", 1)
-            for item in command[index + 1].split(",")
-            if "=" in item
+            item.split("=", 1) for item in command[index + 1].split(",") if "=" in item
         )
+        if fields.get("type") != "bind":
+            continue
         mounts[fields["dst"]] = Path(fields["src"])
     return mounts
 
@@ -87,6 +90,7 @@ def _ghidra_result(
         "callgraph.json": {**header, "edges": []},
         "cfg/index.json": {**header, "functions": []},
         "decompiled/index.json": {**header, "functions": []},
+        "disassembly/index.json": {**header, "functions": []},
         "pcode/index.json": {**header, "functions": []},
     }
     records: list[dict[str, object]] = []
@@ -106,6 +110,7 @@ def _ghidra_result(
             "max_artifacts",
             "max_document_bytes",
             "max_total_bytes",
+            "max_program_bytes",
             "max_path_bytes",
         )
     }
@@ -124,6 +129,12 @@ def _ghidra_result(
         "ghidra_version": request["ghidra_version"],
         "limits": limits,
         "documents": records,
+        "program_archive": {
+            "format": ghidra_v1.PROGRAM_ARCHIVE_FORMAT,
+            "path": ghidra_v1.PROGRAM_ARCHIVE_NAME,
+            "size": len(_PROGRAM_ARCHIVE),
+            "sha256": hashlib.sha256(_PROGRAM_ARCHIVE).hexdigest(),
+        },
         "warnings": [],
     }
 
@@ -132,23 +143,22 @@ class _FakeDocker:
     def __init__(self, *, mode: str = "complete") -> None:
         self.mode = mode
         self.commands: list[list[str]] = []
+        self.timeouts: list[float] = []
         self.active_run_id: str | None = None
         self.requests: list[dict[str, object]] = []
         self.mount_modes: list[dict[str, int]] = []
 
     def __call__(self, argv: list[str], **kwargs: object) -> BoundedProcessResult:
-        _ = kwargs
         command = list(argv)
         self.commands.append(command)
+        self.timeouts.append(float(kwargs["timeout"]))
         if command[1] == "version":
             return _process(command, stdout=b"linux\n")
         if command[1:3] == ["image", "inspect"]:
             return _process(command, stdout=f"{_IMAGE_ID}|linux|amd64\n".encode())
         if command[1] == "run":
             run_label = next(
-                value
-                for value in command
-                if value.startswith("org.resurgam.tool.run=")
+                value for value in command if value.startswith("org.resurgam.tool.run=")
             )
             run_id = run_label.partition("=")[2]
             mounts = _mount_sources(command)
@@ -162,10 +172,10 @@ class _FakeDocker:
                 mounts["/opt/resurgam/request.json"].read_text(encoding="utf-8")
             )
             self.requests.append(request)
-            if "/opt/resurgam/ExportProgram.java" in mounts:
-                result = _ghidra_result(
-                    mounts["/opt/resurgam/input"], request
-                )
+            is_ghidra = "/opt/resurgam/ExportProgram.java" in mounts
+            if is_ghidra:
+                self.active_run_id = run_id
+                result = _ghidra_result(mounts["/opt/resurgam/input"], request)
                 if self.mode == "mutated-ghidra-limits":
                     result["limits"]["max_total_bytes"] += 1
             else:
@@ -205,7 +215,20 @@ class _FakeDocker:
         if command[1:3] == ["container", "inspect"]:
             if self.active_run_id is None:
                 return _process(command, stderr=_MISSING, returncode=1)
+            if ".Id}}|" in command[-2]:
+                return _process(
+                    command,
+                    stdout=f"{_CONTAINER_ID}|{self.active_run_id}\n".encode(),
+                )
             return _process(command, stdout=(self.active_run_id + "\n").encode())
+        if command[1] == "cp":
+            payload = (
+                b"mismatched archive"
+                if self.mode == "ghidra-archive-mismatch"
+                else _PROGRAM_ARCHIVE
+            )
+            Path(command[-1]).write_bytes(payload)
+            return _process(command)
         if command[1:3] == ["rm", "--force"]:
             self.active_run_id = None
             return _process(command, stdout=b"removed\n")
@@ -285,8 +308,10 @@ class ToolExecutorTests(unittest.TestCase):
                 side_effect=fake,
             ),
         ):
+            program_archive = self.root / f"program-{id(fake)}.gzf"
             return selected.run_ghidra(
                 self.artifact,
+                program_archive=program_archive,
                 expected_sha256=self.digest,
                 artifact_format="elf",
                 source_reference=f"sha256:{self.digest}",
@@ -306,7 +331,9 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertEqual(receipt.analyzer_metadata_sha256, "c" * 64)
         self.assertEqual(ToolRunReceipt.from_dict(receipt.to_dict()), receipt)
         self.assertEqual(receipt.isolation.image_id, _IMAGE_ID)
-        self.assertEqual(receipt.isolation.filesystem_scope, ("adapter", "input", "request"))
+        self.assertEqual(
+            receipt.isolation.filesystem_scope, ("adapter", "input", "request")
+        )
 
         run_command = next(command for command in fake.commands if command[1] == "run")
         adjacent = set(zip(run_command, run_command[1:]))
@@ -331,9 +358,7 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertEqual(len(mounts), 3)
         self.assertTrue(all(value.endswith(",readonly") for value in mounts))
         self.assertEqual(
-            {
-                value.split("dst=", 1)[1].split(",", 1)[0] for value in mounts
-            },
+            {value.split("dst=", 1)[1].split(",", 1)[0] for value in mounts},
             {
                 "/opt/resurgam/adapter.py",
                 "/opt/resurgam/input",
@@ -351,7 +376,9 @@ class ToolExecutorTests(unittest.TestCase):
             {0o444},
         )
 
-    def test_receipt_is_stable_across_random_container_names_and_temp_paths(self) -> None:
+    def test_receipt_is_stable_across_random_container_names_and_temp_paths(
+        self,
+    ) -> None:
         fake = _FakeDocker()
         executor = ToolExecutor()
         first = self._run(fake, executor=executor)
@@ -435,9 +462,7 @@ class ToolExecutorTests(unittest.TestCase):
                 "resurgam.tooling.executor.shutil.which",
                 return_value=None,
             ),
-            mock.patch(
-                "resurgam.tooling.executor.run_bounded_process"
-            ) as process,
+            mock.patch("resurgam.tooling.executor.run_bounded_process") as process,
             self.assertRaisesRegex(ToolUnavailableError, "Docker is required"),
         ):
             ToolExecutor().run_native_inventory(
@@ -512,9 +537,7 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertIn(("--memory", str(64 * 1024 * 1024)), adjacent)
         self.assertIn(("--pids-limit", "9"), adjacent)
         self.assertIn(("--cpus", "0.5"), adjacent)
-        self.assertFalse(
-            any(value.startswith("nproc=") for value in run_command)
-        )
+        self.assertFalse(any(value.startswith("nproc=") for value in run_command))
         self.assertIn("size=3145728", " ".join(run_command))
         self.assertEqual(result.receipt.limits_sha256, limits.digest)
 
@@ -525,14 +548,21 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertTrue(result.complete)
         self.assertEqual(result.result["artifact"]["sha256"], self.digest)
         self.assertEqual(result.receipt.adapter_name, "ghidra.headless")
-        self.assertEqual(result.receipt.isolation.profile, "ghidra-export-v1")
+        self.assertEqual(result.receipt.isolation.profile, "ghidra-export-v2")
+        self.assertEqual(
+            (self.root / f"program-{id(fake)}.gzf").read_bytes(),
+            _PROGRAM_ARCHIVE,
+        )
         self.assertEqual(
             result.receipt.isolation.filesystem_scope,
-            ("adapter", "exporter", "input", "request"),
+            ("adapter", "exporter", "input", "output", "request"),
         )
-        self.assertEqual(ToolRunReceipt.from_dict(result.receipt.to_dict()), result.receipt)
+        self.assertEqual(
+            ToolRunReceipt.from_dict(result.receipt.to_dict()), result.receipt
+        )
 
         run_command = next(command for command in fake.commands if command[1] == "run")
+        self.assertNotIn("--rm", run_command)
         mounts = _mount_sources(run_command)
         self.assertEqual(
             set(mounts),
@@ -544,6 +574,10 @@ class ToolExecutorTests(unittest.TestCase):
             },
         )
         self.assertEqual(set(fake.mount_modes[0].values()), {0o444})
+        self.assertIn(
+            "type=volume,dst=/opt/resurgam-output",
+            run_command,
+        )
         self.assertIn("HOME=/tmp", run_command)
         adjacent = set(zip(run_command, run_command[1:]))
         self.assertIn(("--hostname", "resurgam-tool"), adjacent)
@@ -554,6 +588,12 @@ class ToolExecutorTests(unittest.TestCase):
             run_command[-3:],
             [_IMAGE_ID, "-I", "/opt/resurgam/adapter.py"],
         )
+        cleanup = next(
+            command for command in fake.commands if command[1:3] == ["rm", "--force"]
+        )
+        self.assertIn("--volumes", cleanup)
+        cleanup_index = fake.commands.index(cleanup)
+        self.assertEqual(fake.timeouts[cleanup_index], 60.0)
         request = fake.requests[0]
         self.assertEqual(request["artifact_sha256"], self.digest)
         self.assertEqual(request["artifact_size"], self.artifact.stat().st_size)
@@ -575,14 +615,24 @@ class ToolExecutorTests(unittest.TestCase):
             "Ghidra adapter returned an invalid result document",
         )
 
+    def test_ghidra_archive_must_match_the_adapter_record(self) -> None:
+        fake = _FakeDocker(mode="ghidra-archive-mismatch")
+        with self.assertRaisesRegex(
+            ToolExecutorError,
+            "does not match its adapter record",
+        ):
+            self._run_ghidra(fake)
+        self.assertIsNone(fake.active_run_id)
+        self.assertFalse((self.root / f"program-{id(fake)}.gzf").exists())
+
     def test_ghidra_configuration_requires_space_for_its_contract(self) -> None:
         exporter_sha256 = hashlib.sha256(
             Path("ghidra_scripts/ExportProgram.java").read_bytes()
         ).hexdigest()
-        with self.assertRaisesRegex(ValueError, "eight required"):
+        with self.assertRaisesRegex(ValueError, "nine required"):
             GhidraConfiguration(
                 exporter_sha256=exporter_sha256,
-                max_artifacts=7,
+                max_artifacts=8,
             )
         with self.assertRaisesRegex(ValueError, "required documents"):
             GhidraConfiguration(

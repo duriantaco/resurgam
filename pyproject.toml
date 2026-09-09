@@ -23,7 +23,9 @@ keywords = [
   "differential-testing",
   "program-synthesis",
 ]
-dependencies = []
+dependencies = [
+  "keyring==25.7.0",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
@@ -70,6 +72,13 @@ resurgam = ["py.typed"]
   "sandbox.Dockerfile",
   "ghidra.Dockerfile",
   "extract_ghidra_release.py",
+]
+"resurgam.ghidra_extension" = [
+  "build.gradle",
+  "extension.properties",
+  "Module.manifest",
+  "README.md",
+  "src/main/java/resurgam/ghidra/*.java",
 ]
 "resurgam.dashboard" = [
   "assets/index.html",

@@ -72,22 +72,28 @@ def _run_standalone(args: argparse.Namespace) -> int:
             summary = result.to_dict()["summary"]
             print("Compilation:             passed")
             print(f"Probes executed:         {summary['probes_executed']}")
-            print(f"Training examples:       {summary['training_examples']}")
             print(
-                f"Held-out validation:     "
+                f"Training fit:            {summary['training_matches']}/"
+                f"{summary['training_examples']} matched"
+            )
+            print(
+                f"Adaptive validation:     "
+                f"{summary['adaptive_validation_matches']}/"
+                f"{summary['adaptive_validation_inputs']} matched"
+            )
+            print(
+                f"Independent evaluation:  "
                 f"{summary['held_out_validation_matches']}/"
                 f"{summary['held_out_validation_inputs']} matched"
+                if summary["independent_evaluation_inputs"]
+                else "Independent evaluation:  unavailable (no successful JSON cases)"
             )
-            print(
-                "Counterexample repairs:  "
-                f"{summary['counterexample_iterations']}"
-            )
+            print(f"Refinement iterations:   {summary['counterexample_iterations']}")
             print(f"Known counterexamples:   {summary['known_counterexamples']}")
-            print(
-                "Unsupported observations:"
-                f"{summary['unsupported_observations']:>5}"
-            )
+            print(f"Unsupported observations:{summary['unsupported_observations']:>5}")
             print(f"Observed agreement:      {summary['observed_agreement']:.2%}")
+            print(f"Agreement scope:         {summary['confidence_scope']}")
+            print("Generated CLI behavior:  not differentially verified")
             print(f"Generated clone:         {output / 'main.py'}")
             print(f"Evidence report:         {output / 'evidence.json'}")
     return 0

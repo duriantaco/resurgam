@@ -19,6 +19,7 @@ from resurgam.intelligence.analysis_store import AnalysisStore
 
 ARTIFACT_SHA256 = hashlib.sha256(b"owned dashboard ELF").hexdigest()
 RESULT_SHA256 = "2" * 64
+PROGRAM_ARCHIVE = b"GZF dashboard fixture\n"
 
 
 def _document(**values: object) -> dict[str, object]:
@@ -100,7 +101,7 @@ def _documents(*, code: str = "int owned(void) { return 7; }\n") -> dict[str, ob
             ]
         ),
     }
-    for kind in ("cfg", "decompiled", "pcode"):
+    for kind in ("cfg", "decompiled", "disassembly", "pcode"):
         index: list[dict[str, object]] = []
         for function in functions:
             function_id = str(function["id"])
@@ -133,6 +134,21 @@ def _documents(*, code: str = "int owned(void) { return 7; }\n") -> dict[str, ob
                     decompile_status="complete",
                     signature=function["signature"],
                     code=code,
+                )
+            elif kind == "disassembly":
+                entry["instruction_count"] = 1
+                body = _document(
+                    **identity,
+                    instructions=[
+                        {
+                            "address": function["entry"],
+                            "bytes": "c3",
+                            "mnemonic": "RET",
+                            "operands": [],
+                            "length": 1,
+                            "flow_type": "TERMINATOR",
+                        }
+                    ],
                 )
             else:
                 body = _document(
@@ -172,6 +188,7 @@ class DashboardGhidraDocumentTests(unittest.TestCase):
         *,
         raw_documents: dict[str, str] | None = None,
         output_override: str | None = None,
+        include_program_archive: bool = False,
     ) -> tuple[CaseStore, Entity, Path]:
         case = CaseStore.create(self.workspace, case_name)
         self.addCleanup(case.close)
@@ -186,6 +203,8 @@ class DashboardGhidraDocumentTests(unittest.TestCase):
                     raw if raw is not None else canonical_json(document) + "\n",
                     encoding="utf-8",
                 )
+            if include_program_archive:
+                (ghidra / "program.gzf").write_bytes(PROGRAM_ARCHIVE)
             manifest = analysis_store.manifest(stage)
             publication = analysis_store.publish(
                 stage,
@@ -204,6 +223,18 @@ class DashboardGhidraDocumentTests(unittest.TestCase):
                     "selected": True,
                     "available": True,
                     "status": "complete",
+                    **(
+                        {
+                            "program_archive": {
+                                "format": "ghidra-program-gzf",
+                                "path": "ghidra/program.gzf",
+                                "size": len(PROGRAM_ARCHIVE),
+                                "sha256": hashlib.sha256(PROGRAM_ARCHIVE).hexdigest(),
+                            }
+                        }
+                        if include_program_archive
+                        else {}
+                    ),
                 },
             },
         )
@@ -226,6 +257,9 @@ class DashboardGhidraDocumentTests(unittest.TestCase):
             "complete",
         )
         self.assertEqual(len(reader.control_flow("function_ram_0x1000")["blocks"]), 1)
+        disassembly = reader.disassembly("function_ram_0x1000")
+        self.assertEqual(disassembly["instructions"][0]["bytes"], "c3")
+        self.assertEqual(disassembly["instructions"][0]["mnemonic"], "RET")
         self.assertEqual(len(reader.pcode("function_ram_0x1000")["instructions"]), 1)
         self.assertEqual(reader.imports()["items"][0]["name"], "puts")
         self.assertEqual(reader.strings()["items"][0]["value"], "owned string")
@@ -237,6 +271,27 @@ class DashboardGhidraDocumentTests(unittest.TestCase):
             reader.decompilation("../../case.sqlite3")
         with self.assertRaisesRegex(GhidraDocumentError, "not present"):
             reader.pcode("function_ram_0x9999")
+
+        publication = reader.function_publication("function_ram_0x1000")
+        self.assertEqual(publication["artifact_sha256"], ARTIFACT_SHA256)
+        self.assertIn(
+            "ghidra/disassembly/function_ram_0x1000.json",
+            [source["path"] for source in publication["sources"]],
+        )
+
+    def test_native_program_archive_is_allowed_only_when_bound_to_analysis(
+        self,
+    ) -> None:
+        case, analysis, _ = self._publish(
+            "native-archive",
+            _documents(),
+            include_program_archive=True,
+        )
+        reader = GhidraDocuments.for_analysis(case, analysis.id)
+        self.assertEqual(
+            reader.function_summaries()["items"][0]["id"],
+            "function_ram_0x1000",
+        )
 
     def test_decompilation_is_character_and_response_bounded(self) -> None:
         code = "λ" * (MAX_DECOMPILE_CHARACTERS + 100)

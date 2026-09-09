@@ -328,6 +328,12 @@ jobs:
           assert (
               files("resurgam.resources") / "extract_ghidra_release.py"
           ).is_file()
+          extension = files("resurgam.ghidra_extension")
+          assert (extension / "build.gradle").is_file()
+          assert (
+              extension
+              / "src/main/java/resurgam/ghidra/ResurgamResultsPlugin.java"
+          ).is_file()
           dashboard = files("resurgam.dashboard") / "assets"
           assert (dashboard / "index.html").is_file()
           bundles = tuple((dashboard / "assets").iterdir())
@@ -338,6 +344,12 @@ jobs:
           "${sdist_env}/bin/python" - <<'PY'
           from importlib.resources import files
 
+          extension = files("resurgam.ghidra_extension")
+          assert (extension / "build.gradle").is_file()
+          assert (
+              extension
+              / "src/main/java/resurgam/ghidra/ResurgamResultsPlugin.java"
+          ).is_file()
           dashboard = files("resurgam.dashboard") / "assets"
           assert (dashboard / "index.html").is_file()
           bundles = tuple((dashboard / "assets").iterdir())
@@ -807,6 +819,39 @@ jobs:
               LaunchSupport /opt/ghidra -jdk_home -save
           )"
           test "${java_home}" = "/opt/java/openjdk"
+      - name: Compile the native Resurgam Ghidra provider
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --platform linux/amd64 \
+            --network none \
+            --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=536870912,mode=1777 \
+            --user 65532:65532 \
+            --volume "${GITHUB_WORKSPACE}/resurgam/ghidra_extension:/extension:ro" \
+            --entrypoint /bin/bash \
+            resurgam-ghidra:ci \
+            -lc '
+              set -euo pipefail
+              classes=/tmp/resurgam-extension-classes
+              mkdir -p "${classes}"
+              classpath="$(
+                find /opt/ghidra/Ghidra -type f -name "*.jar" -print |
+                  paste -sd: -
+              )"
+              test -n "${classpath}"
+              /opt/java/openjdk/bin/javac \
+                --release 21 \
+                -Xlint:all \
+                -proc:none \
+                -cp "${classpath}" \
+                -d "${classes}" \
+                /extension/src/main/java/resurgam/ghidra/*.java
+              test -f "${classes}/resurgam/ghidra/ResurgamResultsPlugin.class"
+              test -f "${classes}/resurgam/ghidra/ResultsPayload.class"
+              test -f "${classes}/resurgam/ghidra/AssistantClient.class"
+              test -f "${classes}/resurgam/ghidra/ResurgamAssistantPanel.class"
+            '
       - name: Analyse an owned ELF through real native and Ghidra adapters
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -849,6 +894,7 @@ jobs:
           GHIDRA_ANALYSIS="${analysis}" \
           GHIDRA_GRAPH="${graph}" \
           python - <<'PY'
+          import hashlib
           import json
           import os
           import re
@@ -877,8 +923,8 @@ jobs:
               ),
               (
                   "ghidra.headless",
-                  "ghidra-export-v1",
-                  ["adapter", "exporter", "input", "request"],
+                  "ghidra-export-v2",
+                  ["adapter", "exporter", "input", "output", "request"],
               ),
           ):
               run = runs[name]
@@ -902,12 +948,21 @@ jobs:
           assert analysis["ghidra"]["isolated"] is True
           assert analysis["ghidra"]["status"] in {"complete", "partial"}
           assert analysis["ghidra"]["analyzer"]["ghidra_version"] == "12.1.2"
+          archive_record = analysis["ghidra"]["program_archive"]
+          assert archive_record["format"] == "ghidra-program-gzf"
+          assert archive_record["path"] == "ghidra/program.gzf"
+          archive = output / archive_record["path"]
+          assert archive.stat().st_size == archive_record["size"]
+          with archive.open("rb") as stream:
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == (
+                  archive_record["sha256"]
+              )
 
           binary = load(output / "ghidra/binary.json")
           functions = load(output / "ghidra/functions.json")["functions"]
           main = next(item for item in functions if item["name"] == "main")
           assert binary["sha256"].lower() == digest
-          for directory in ("cfg", "decompiled", "pcode"):
+          for directory in ("cfg", "decompiled", "disassembly", "pcode"):
               index = load(output / "ghidra" / directory / "index.json")
               entry = next(
                   item for item in index["functions"] if item["id"] == main["id"]
@@ -920,6 +975,17 @@ jobs:
                   assert entry["decompile_status"] == "complete"
                   assert document["decompile_status"] == "complete"
                   assert isinstance(document["code"], str) and document["code"]
+              elif directory == "disassembly":
+                  assert entry["instruction_count"] == len(
+                      document["instructions"]
+                  )
+                  instruction = document["instructions"][0]
+                  assert isinstance(instruction["address"], str)
+                  assert re.fullmatch(r"[0-9a-f]+", instruction["bytes"])
+                  assert isinstance(instruction["mnemonic"], str)
+                  assert isinstance(instruction["operands"], list)
+                  assert instruction["length"] > 0
+                  assert isinstance(instruction["flow_type"], str)
               else:
                   assert document["instructions"]
 

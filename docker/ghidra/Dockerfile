@@ -44,7 +44,11 @@ ENV JAVA_HOME=/opt/java/openjdk \
 # that directory to exist. Runtime isolation replaces /tmp with a private tmpfs.
 RUN /usr/sbin/groupadd --gid 65532 resurgam \
     && /usr/sbin/useradd --uid 65532 --gid 65532 --no-create-home \
-        --home-dir /tmp --shell /usr/sbin/nologin resurgam
+        --home-dir /tmp --shell /usr/sbin/nologin resurgam \
+    && /usr/bin/install --directory --owner 0 --group 0 --mode 0755 \
+        /opt/resurgam-output \
+    && /usr/bin/install --directory --owner 65532 --group 65532 --mode 0700 \
+        /opt/resurgam-output/archive
 
 USER 65532:65532
 WORKDIR /tmp

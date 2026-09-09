@@ -1,0 +1,337 @@
+{
+  "baseline": {
+    "dependencies": {
+      "anyio": [
+        "anyio"
+      ],
+      "brotli": [
+        "brotli; (platform_python_implementation == 'CPython') and extra == 'brotli'"
+      ],
+      "brotlicffi": [
+        "brotlicffi; (platform_python_implementation != 'CPython') and extra == 'brotli'"
+      ],
+      "certifi": [
+        "certifi"
+      ],
+      "click": [
+        "click==8.*; extra == 'cli'"
+      ],
+      "h2": [
+        "h2<5,>=3; extra == 'http2'"
+      ],
+      "httpcore": [
+        "httpcore==1.*"
+      ],
+      "idna": [
+        "idna"
+      ],
+      "pygments": [
+        "pygments==2.*; extra == 'cli'"
+      ],
+      "rich": [
+        "rich<14,>=10; extra == 'cli'"
+      ],
+      "sniffio": [
+        "sniffio"
+      ],
+      "socksio": [
+        "socksio==1.*; extra == 'socks'"
+      ],
+      "zstandard": [
+        "zstandard>=0.18.0; extra == 'zstd'"
+      ]
+    },
+    "entry_points": {
+      "console_scripts:httpx": "httpx:main"
+    },
+    "files": {
+      "httpx-0.27.2.dist-info/METADATA": {
+        "sha256": "bedfeac6f45f36561339e699d291d4762991a2ade91d84027c7791d9922c3101",
+        "size": 7103
+      },
+      "httpx-0.27.2.dist-info/RECORD": {
+        "sha256": "46081285f174faffa58c68e157aad23c89c2e63181e1dfe91da9a818f7dac40f",
+        "size": 2298
+      },
+      "httpx-0.27.2.dist-info/WHEEL": {
+        "sha256": "d7215d7625cc9af60aed0613aad44db57eba589d0ccfc3d8122114a0e514c516",
+        "size": 87
+      },
+      "httpx-0.27.2.dist-info/entry_points.txt": {
+        "sha256": "da55647509b12c0d6934c812376795f3da3dd070997b3866370b32eabc8a0d20",
+        "size": 37
+      },
+      "httpx-0.27.2.dist-info/licenses/LICENSE.md": {
+        "sha256": "4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d",
+        "size": 1508
+      },
+      "httpx/__init__.py": {
+        "sha256": "0ac6997bac998f4ac783adf6d8058a587193315afdb718047c3e4fdff46bcfad",
+        "size": 2171
+      },
+      "httpx/__version__.py": {
+        "sha256": "8e6bd229c4c827db170dd0c1dd7a89fd88182450aa1287c41e09b949e799de19",
+        "size": 108
+      },
+      "httpx/_api.py": {
+        "sha256": "b78b3b51cec5a102f2c4b1164a48d859897f1a40c26cc53f591c8ea9b673d751",
+        "size": 13078
+      },
+      "httpx/_auth.py": {
+        "sha256": "62bdd0c1a5122b5eeb198c7eee3f85762705233cf863d14557ed45e3eed15d7e",
+        "size": 11891
+      },
+      "httpx/_client.py": {
+        "sha256": "c4abf7e3485c2df38f0a78a57b1121da0360e41ac442a212eff3b4641f67c56c",
+        "size": 68032
+      },
+      "httpx/_compat.py": {
+        "sha256": "af7d1589aa2a45ead317ce08bf38c0ee4d4be35e385160cb122285616e85e94d",
+        "size": 2258
+      },
+      "httpx/_config.py": {
+        "sha256": "0496434a9de7460ed71cf86f3f6bf3ecafc0f67e2d79fa904b817e52614bc970",
+        "size": 12259
+      },
+      "httpx/_content.py": {
+        "sha256": "d14b15547e89c1c40bb7b4936d9cd2d063e1ff5dd04b12933afdfd41a13bcdc9",
+        "size": 8073
+      },
+      "httpx/_decoders.py": {
+        "sha256": "99e5065ad9cea0e0c94400061d3b3d55d3217b73699498380f6a8024b8fc77d7",
+        "size": 11444
+      },
+      "httpx/_exceptions.py": {
+        "sha256": "6f15bb7f1ce054c01d3536f04f4567ab4e202435b5fe023f1858903ee3328cbd",
+        "size": 8527
+      },
+      "httpx/_main.py": {
+        "sha256": "2dc457b46821893bb1ef28f4a465d05f1ecf35faf710713755cc4170263845c1",
+        "size": 15635
+      },
+      "httpx/_models.py": {
+        "sha256": "ca3555466cb45578499e059bc59f0f9e7d89a70afedb6672fc93da91fc91a965",
+        "size": 42372
+      },
+      "httpx/_multipart.py": {
+        "sha256": "0a44bc707e4d6aed58aef8b30d209185d2b5ddf96d315dbe1a7bccde6b06473c",
+        "size": 8885
+      },
+      "httpx/_status_codes.py": {
+        "sha256": "0d89fedae7c180c797cb9b3cc77fd307bc2302e00031ec136a43eb9b9ad712c7",
+        "size": 5639
+      },
+      "httpx/_transports/__init__.py": {
+        "sha256": "19b52805200ea7bcfe97ef63e5884c851dc3308727e8554b863d3bd8edcd9e7a",
+        "size": 275
+      },
+      "httpx/_transports/asgi.py": {
+        "sha256": "479d7103bbec66f3dbe1fda0f251af602a36be191c065d0b2bf49bc33c50d3f9",
+        "size": 5234
+      },
+      "httpx/_transports/base.py": {
+        "sha256": "9194bf54c6d58987c5e7bd29a205022756ee973fb26df2f9d4faacf7292d79b5",
+        "size": 2523
+      },
+      "httpx/_transports/default.py": {
+        "sha256": "331abc67bb9350e498c7981749ac7c81ec5e398174d3444072aa6595b50c7406",
+        "size": 13395
+      },
+      "httpx/_transports/mock.py": {
+        "sha256": "3d3a34779ebb4484d7c46ae48ba90deffebbc300317f088c0dcb972626428c4a",
+        "size": 1232
+      },
+      "httpx/_transports/wsgi.py": {
+        "sha256": "35c3d7dd76a9fc4c0215958efce692c9036e227098c7540c35b3bc1807a2ea36",
+        "size": 4825
+      },
+      "httpx/_types.py": {
+        "sha256": "f463503d0bbcb89c1725db6196432a5210c3483a540f32ee17597068366114ad",
+        "size": 3451
+      },
+      "httpx/_urlparse.py": {
+        "sha256": "6a2606ea52f7db7bf0e620bf3a8394b543577351bac11b67f5e05cfc6d8e7077",
+        "size": 17918
+      },
+      "httpx/_urls.py": {
+        "sha256": "2606242b822e0b73ef88b63e0e7c9a9bf9fe3318d3e60fdd2626d4496b6dfca7",
+        "size": 21808
+      },
+      "httpx/_utils.py": {
+        "sha256": "941c9094adfaa665d325aed6c655847c1e3cb5c29bf5fc48f3110ee1aca2d493",
+        "size": 13858
+      },
+      "httpx/py.typed": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      }
+    },
+    "name": "httpx",
+    "requires_python": ">=3.8",
+    "version": "0.27.2"
+  },
+  "candidate": {
+    "dependencies": {
+      "anyio": [
+        "anyio"
+      ],
+      "brotli": [
+        "brotli; (platform_python_implementation == 'CPython') and extra == 'brotli'"
+      ],
+      "brotlicffi": [
+        "brotlicffi; (platform_python_implementation != 'CPython') and extra == 'brotli'"
+      ],
+      "certifi": [
+        "certifi"
+      ],
+      "click": [
+        "click==8.*; extra == 'cli'"
+      ],
+      "h2": [
+        "h2<5,>=3; extra == 'http2'"
+      ],
+      "httpcore": [
+        "httpcore==1.*"
+      ],
+      "idna": [
+        "idna"
+      ],
+      "pygments": [
+        "pygments==2.*; extra == 'cli'"
+      ],
+      "rich": [
+        "rich<14,>=10; extra == 'cli'"
+      ],
+      "socksio": [
+        "socksio==1.*; extra == 'socks'"
+      ],
+      "zstandard": [
+        "zstandard>=0.18.0; extra == 'zstd'"
+      ]
+    },
+    "entry_points": {
+      "console_scripts:httpx": "httpx:main"
+    },
+    "files": {
+      "httpx-0.28.1.dist-info/METADATA": {
+        "sha256": "febb9b0f8f3e80d57c8199c304f35c4336e8581d1d18d7983c92766b82793b25",
+        "size": 7052
+      },
+      "httpx-0.28.1.dist-info/RECORD": {
+        "sha256": "0ecebd0f1f2f26e90b04b235c20c996fe53f9fbf24cf0a84c8cd2e668d3b0ec5",
+        "size": 2223
+      },
+      "httpx-0.28.1.dist-info/WHEEL": {
+        "sha256": "0b615483066088b6f39d1fa4d1bff9937022ff568048e5c3b2cde5cc252c52e8",
+        "size": 87
+      },
+      "httpx-0.28.1.dist-info/entry_points.txt": {
+        "sha256": "da55647509b12c0d6934c812376795f3da3dd070997b3866370b32eabc8a0d20",
+        "size": 37
+      },
+      "httpx-0.28.1.dist-info/licenses/LICENSE.md": {
+        "sha256": "4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d",
+        "size": 1508
+      },
+      "httpx/__init__.py": {
+        "sha256": "0ac6997bac998f4ac783adf6d8058a587193315afdb718047c3e4fdff46bcfad",
+        "size": 2171
+      },
+      "httpx/__version__.py": {
+        "sha256": "2e853261e3974e2786cee3ffeb850bd30c5db718eebbf41b3af13b34e83e22a5",
+        "size": 108
+      },
+      "httpx/_api.py": {
+        "sha256": "aff660b388c8a5c3c92ea2b975b6d26b2aa8fe254c2856b164277ea0e1f12c4b",
+        "size": 11743
+      },
+      "httpx/_auth.py": {
+        "sha256": "62bdd0c1a5122b5eeb198c7eee3f85762705233cf863d14557ed45e3eed15d7e",
+        "size": 11891
+      },
+      "httpx/_client.py": {
+        "sha256": "c43f941baefe58c91e96d00039e1868fe719d91453026d7db1647194563bff8d",
+        "size": 65714
+      },
+      "httpx/_config.py": {
+        "sha256": "a4fa7653ec2271f70ab05f8a6111352d876dddee84446788a1767c1a3a372d67",
+        "size": 8547
+      },
+      "httpx/_content.py": {
+        "sha256": "2c61b3ac94d1dcebcde0c6f519554d2d7917247fbaa0a97002db4ef69e70ff28",
+        "size": 8161
+      },
+      "httpx/_decoders.py": {
+        "sha256": "a74757f08d0d1077b1b37506a784ac66eb62321b17aeb5a5ebe1a7a956f488a3",
+        "size": 12041
+      },
+      "httpx/_exceptions.py": {
+        "sha256": "6f15bb7f1ce054c01d3536f04f4567ab4e202435b5fe023f1858903ee3328cbd",
+        "size": 8527
+      },
+      "httpx/_main.py": {
+        "sha256": "0a0f4631a6e24d3fecc1a0df5202118ad4b0c4b44c4b05033a6ecb7521aa940e",
+        "size": 15626
+      },
+      "httpx/_models.py": {
+        "sha256": "e3ffc6bb2bf580bc6e6428708a6f247d036220e709f5a72b785392babbd97e6b",
+        "size": 44700
+      },
+      "httpx/_multipart.py": {
+        "sha256": "28e1c465997aa28860f663da2b2caedf8e6aab5ac92e0df94d41b7600cd70776",
+        "size": 9843
+      },
+      "httpx/_status_codes.py": {
+        "sha256": "0d89fedae7c180c797cb9b3cc77fd307bc2302e00031ec136a43eb9b9ad712c7",
+        "size": 5639
+      },
+      "httpx/_transports/__init__.py": {
+        "sha256": "19b52805200ea7bcfe97ef63e5884c851dc3308727e8554b863d3bd8edcd9e7a",
+        "size": 275
+      },
+      "httpx/_transports/asgi.py": {
+        "sha256": "1d17e20d830fb78c101f6805807660e1cfa2dec6e5a3a6cbe464ea7044fec73f",
+        "size": 5501
+      },
+      "httpx/_transports/base.py": {
+        "sha256": "9194bf54c6d58987c5e7bd29a205022756ee973fb26df2f9d4faacf7292d79b5",
+        "size": 2523
+      },
+      "httpx/_transports/default.py": {
+        "sha256": "03379a454c95c0271c4f2c8d25ec437f49f57457f3cf2769748420bf0ecf2e79",
+        "size": 13983
+      },
+      "httpx/_transports/mock.py": {
+        "sha256": "3d3a34779ebb4484d7c46ae48ba90deffebbc300317f088c0dcb972626428c4a",
+        "size": 1232
+      },
+      "httpx/_transports/wsgi.py": {
+        "sha256": "35c3d7dd76a9fc4c0215958efce692c9036e227098c7540c35b3bc1807a2ea36",
+        "size": 4825
+      },
+      "httpx/_types.py": {
+        "sha256": "272878d4642aec039ebfc20e58a0c083bcc26ef1c07ee7e65b983f3e24ed12b6",
+        "size": 2965
+      },
+      "httpx/_urlparse.py": {
+        "sha256": "640987e3b38d7e4c6bae3f8f3d88467a21e36fa0232824be00d58837838bfca6",
+        "size": 18546
+      },
+      "httpx/_urls.py": {
+        "sha256": "757f7d551d4348e1e9828f40abb3f360ee0529dc6a2a3c32369f20adff1d1cdd",
+        "size": 21550
+      },
+      "httpx/_utils.py": {
+        "sha256": "fd355ea802afc4990a1ddcfb74579be2cd0b66a41781e1645d281f88704aff5a",
+        "size": 8285
+      },
+      "httpx/py.typed": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size": 0
+      }
+    },
+    "name": "httpx",
+    "requires_python": ">=3.8",
+    "version": "0.28.1"
+  }
+}

@@ -41,6 +41,10 @@ OUTPUT_ROOT = Path("/tmp/resurgam-ghidra-output")
 
 _PROJECT_NAME = "resurgam"
 _EXPORTER_NAME = "ExportProgram.java"
+PROGRAM_ARCHIVE_NAME = "program.gzf"
+PROGRAM_ARCHIVE_FORMAT = "ghidra-program-gzf"
+PROGRAM_ARCHIVE_VOLUME_ROOT = Path("/opt/resurgam-output")
+PROGRAM_ARCHIVE_PATH = PROGRAM_ARCHIVE_VOLUME_ROOT / "archive" / PROGRAM_ARCHIVE_NAME
 _REQUEST_FIELDS = {
     "schema_version",
     "source_reference",
@@ -53,6 +57,7 @@ _REQUEST_FIELDS = {
     "max_artifacts",
     "max_document_bytes",
     "max_total_bytes",
+    "max_program_bytes",
     "max_path_bytes",
     "max_diagnostic_bytes",
 }
@@ -66,16 +71,19 @@ _RESULT_FIELDS = {
     "ghidra_version",
     "limits",
     "documents",
+    "program_archive",
     "warnings",
 }
 _RESULT_LIMIT_FIELDS = {
     "max_artifacts",
     "max_document_bytes",
     "max_total_bytes",
+    "max_program_bytes",
     "max_path_bytes",
 }
 _ARTIFACT_FIELDS = {"source_reference", "sha256", "format", "size"}
 _DOCUMENT_RECORD_FIELDS = {"path", "size", "sha256", "document"}
+_PROGRAM_ARCHIVE_FIELDS = {"format", "path", "size", "sha256"}
 
 _SUPPORTED_FORMATS = frozenset({"elf", "macho", "macho_universal", "pe"})
 _REQUIRED_DOCUMENTS: tuple[tuple[str, str | None], ...] = (
@@ -86,9 +94,10 @@ _REQUIRED_DOCUMENTS: tuple[tuple[str, str | None], ...] = (
     ("callgraph.json", "edges"),
     ("cfg/index.json", "functions"),
     ("decompiled/index.json", "functions"),
+    ("disassembly/index.json", "functions"),
     ("pcode/index.json", "functions"),
 )
-_INDEX_DIRECTORIES = ("cfg", "decompiled", "pcode")
+_INDEX_DIRECTORIES = ("cfg", "decompiled", "disassembly", "pcode")
 _ALLOWED_DECOMPILE_STATUSES = frozenset(
     {"complete", "failed", "timed_out", "cancelled"}
 )
@@ -105,6 +114,7 @@ _MAX_VERSION_FILE_BYTES = 128 * 1024
 _HARD_MAX_ARTIFACTS = 10_000
 _HARD_MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 _HARD_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+_HARD_MAX_PROGRAM_BYTES = 512 * 1024 * 1024
 _HARD_MAX_PATH_BYTES = 4096
 _HARD_MAX_DIAGNOSTIC_BYTES = 1024 * 1024
 _HARD_MAX_JSON_ENTRIES = 2_000_000
@@ -184,6 +194,7 @@ def build_request(
     max_artifacts: int = 10_000,
     max_document_bytes: int = 4 * 1024 * 1024,
     max_total_bytes: int = 24 * 1024 * 1024,
+    max_program_bytes: int = 128 * 1024 * 1024,
     max_path_bytes: int = 4096,
     max_diagnostic_bytes: int = 1024 * 1024,
 ) -> dict[str, Any]:
@@ -202,6 +213,7 @@ def build_request(
             "max_artifacts": max_artifacts,
             "max_document_bytes": max_document_bytes,
             "max_total_bytes": max_total_bytes,
+            "max_program_bytes": max_program_bytes,
             "max_path_bytes": max_path_bytes,
             "max_diagnostic_bytes": max_diagnostic_bytes,
         }
@@ -232,6 +244,8 @@ def build_command(request_mapping: Mapping[str, Any]) -> tuple[str, ...]:
         "-postScript",
         _EXPORTER_NAME,
         str(OUTPUT_ROOT),
+        str(PROGRAM_ARCHIVE_PATH),
+        str(request["max_program_bytes"]),
         "-deleteProject",
     )
 
@@ -275,8 +289,7 @@ def run_adapter(request_mapping: Mapping[str, Any]) -> dict[str, Any]:
             if not diagnostic:
                 diagnostic = "no retained diagnostic output"
             raise RuntimeError(
-                f"Ghidra headless exited with status {outcome.returncode}: "
-                f"{diagnostic}"
+                f"Ghidra headless exited with status {outcome.returncode}: {diagnostic}"
             )
 
         input_after = os.fstat(input_descriptor)
@@ -297,10 +310,11 @@ def run_adapter(request_mapping: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError("exporter content changed while Ghidra was running")
 
         try:
-            documents, semantic_warnings = _collect_output_documents(
+            documents, semantic_warnings, program_archive = _collect_output_documents(
                 OUTPUT_ROOT,
                 request,
                 artifact_sha256=artifact_sha256,
+                program_archive_path=PROGRAM_ARCHIVE_PATH,
             )
         except ValueError as error:
             diagnostic = _output_failure_diagnostic(outcome)
@@ -331,6 +345,7 @@ def run_adapter(request_mapping: Mapping[str, Any]) -> dict[str, Any]:
             "ghidra_version": request["ghidra_version"],
             "limits": _result_limits(request),
             "documents": documents,
+            "program_archive": program_archive,
             "warnings": sorted(set(warnings)),
         }
         return validate_result_document(
@@ -472,6 +487,11 @@ def validate_result_document(
         artifact_sha256=artifact["sha256"],
     )
     warnings = _validate_warnings(result["warnings"])
+
+    _validate_program_archive(
+        result["program_archive"],
+        maximum_bytes=limits["max_program_bytes"],
+    )
     unexpected = set(warnings) - set(semantic_warnings) - _DIAGNOSTIC_WARNINGS
     if unexpected:
         raise ValueError("Ghidra result contains an unknown warning")
@@ -487,6 +507,7 @@ def materialise_result(
     value: Any,
     output: Path,
     *,
+    program_archive: Path,
     expected_sha256: str | None = None,
     expected_size: int | None = None,
     expected_source_reference: str | None = None,
@@ -537,6 +558,16 @@ def materialise_result(
         finally:
             os.close(descriptor)
         paths[record["path"]] = destination
+    record = result["program_archive"]
+    destination = root / PROGRAM_ARCHIVE_NAME
+    _copy_program_archive(
+        Path(program_archive),
+        destination,
+        expected_size=record["size"],
+        expected_sha256=record["sha256"],
+        maximum_bytes=result["limits"]["max_program_bytes"],
+    )
+    paths[PROGRAM_ARCHIVE_NAME] = destination
     return paths
 
 
@@ -571,6 +602,7 @@ def _validate_request(value: Any) -> dict[str, Any]:
         ("max_artifacts", _HARD_MAX_ARTIFACTS),
         ("max_document_bytes", _HARD_MAX_DOCUMENT_BYTES),
         ("max_total_bytes", _HARD_MAX_TOTAL_BYTES),
+        ("max_program_bytes", _HARD_MAX_PROGRAM_BYTES),
         ("max_path_bytes", _HARD_MAX_PATH_BYTES),
         ("max_diagnostic_bytes", _HARD_MAX_DIAGNOSTIC_BYTES),
     ):
@@ -599,6 +631,7 @@ def _validate_result_limits(value: Any) -> dict[str, int]:
         ("max_artifacts", _HARD_MAX_ARTIFACTS),
         ("max_document_bytes", _HARD_MAX_DOCUMENT_BYTES),
         ("max_total_bytes", _HARD_MAX_TOTAL_BYTES),
+        ("max_program_bytes", _HARD_MAX_PROGRAM_BYTES),
         ("max_path_bytes", _HARD_MAX_PATH_BYTES),
     ):
         _validate_bounded_integer(limits[name], name, minimum=1, maximum=maximum)
@@ -664,7 +697,9 @@ def _run_headless(request: Mapping[str, Any]) -> _ProcessOutcome:
             start_new_session=True,
         )
     except OSError as error:
-        raise RuntimeError("could not execute fixed Ghidra headless launcher") from error
+        raise RuntimeError(
+            "could not execute fixed Ghidra headless launcher"
+        ) from error
     if process.stdout is None or process.stderr is None:
         _terminate_process_group(process)
         raise RuntimeError("could not capture Ghidra diagnostics")
@@ -740,8 +775,20 @@ def _collect_output_documents(
     request: Mapping[str, Any],
     *,
     artifact_sha256: str,
-) -> tuple[list[dict[str, Any]], list[str]]:
+    program_archive_path: Path | None = None,
+) -> tuple[list[dict[str, Any]], list[str], dict[str, Any]]:
     files = _scan_output_tree(root, request)
+    archive_path = (
+        PROGRAM_ARCHIVE_PATH
+        if program_archive_path is None
+        else Path(program_archive_path)
+    )
+    if not archive_path.exists():
+        raise ValueError("Ghidra output is missing the native program archive")
+    program_archive = _program_archive_record(
+        archive_path,
+        maximum_bytes=request["max_program_bytes"],
+    )
     parsed: dict[str, Mapping[str, Any]] = {}
     raw_total = 0
     total_entries = 0
@@ -786,7 +833,7 @@ def _collect_output_documents(
                 "document": parsed[relative],
             }
         )
-    return records, semantic_warnings
+    return records, semantic_warnings, program_archive
 
 
 def _scan_output_tree(
@@ -841,9 +888,7 @@ def _scan_output_tree(
                 pending.append((Path(entry.path), relative_parts))
                 continue
             if not stat.S_ISREG(status.st_mode):
-                raise ValueError(
-                    f"Ghidra output {relative} must be a regular file"
-                )
+                raise ValueError(f"Ghidra output {relative} must be a regular file")
             _validate_relative_document_path(
                 relative, max_path_bytes=request["max_path_bytes"]
             )
@@ -853,6 +898,39 @@ def _scan_output_tree(
             if len(files) > request["max_artifacts"]:
                 raise ValueError("Ghidra output exceeds the artifact count bound")
     return files
+
+
+def _program_archive_record(path: Path, *, maximum_bytes: int) -> dict[str, Any]:
+    size, sha256 = _hash_regular_file(
+        path,
+        description="Ghidra native program archive",
+        maximum_bytes=maximum_bytes,
+    )
+    return {
+        "format": PROGRAM_ARCHIVE_FORMAT,
+        "path": PROGRAM_ARCHIVE_NAME,
+        "size": size,
+        "sha256": sha256,
+    }
+
+
+def _validate_program_archive(value: Any, *, maximum_bytes: int) -> dict[str, Any]:
+    if not isinstance(value, Mapping) or set(value) != _PROGRAM_ARCHIVE_FIELDS:
+        raise ValueError("Ghidra result has an invalid program archive record")
+    record = dict(value)
+    if (
+        record["format"] != PROGRAM_ARCHIVE_FORMAT
+        or record["path"] != PROGRAM_ARCHIVE_NAME
+    ):
+        raise ValueError("Ghidra result has an unsupported program archive")
+    _validate_bounded_integer(
+        record["size"],
+        "program archive size",
+        minimum=1,
+        maximum=maximum_bytes,
+    )
+    _validate_sha256(record["sha256"], "program archive sha256")
+    return record
 
 
 def _validate_document_contract(
@@ -907,7 +985,9 @@ def _validate_document_contract(
             expected_paths.add(referenced)
             referenced_document = documents.get(referenced)
             if referenced_document is None:
-                raise ValueError(f"{index_path} references missing document {referenced}")
+                raise ValueError(
+                    f"{index_path} references missing document {referenced}"
+                )
             _validate_document_header(referenced_document, referenced)
             if referenced_document.get("id") != identity:
                 raise ValueError(f"{referenced} does not match its index identity")
@@ -917,9 +997,7 @@ def _validate_document_contract(
                     not isinstance(status, str)
                     or status not in _ALLOWED_DECOMPILE_STATUSES
                 ):
-                    raise ValueError(
-                        f"{index_path} contains invalid decompile_status"
-                    )
+                    raise ValueError(f"{index_path} contains invalid decompile_status")
                 if referenced_document.get("decompile_status") != status:
                     raise ValueError(
                         f"{referenced} does not match its index decompile_status"
@@ -976,7 +1054,9 @@ def _validate_index_file(value: Any, description: str) -> str:
         or candidate.suffix != ".json"
     ):
         raise ValueError(f"{description} contains an unsafe file reference")
-    _validate_safe_text(value, f"{description} file", maximum_bytes=_HARD_MAX_PATH_BYTES)
+    _validate_safe_text(
+        value, f"{description} file", maximum_bytes=_HARD_MAX_PATH_BYTES
+    )
     return value
 
 
@@ -994,9 +1074,7 @@ def _validate_warnings(value: Any) -> list[str]:
         raise ValueError("Ghidra result warnings must be a bounded list")
     warnings: list[str] = []
     for warning in value:
-        _validate_safe_text(
-            warning, "Ghidra warning", maximum_bytes=_MAX_WARNING_BYTES
-        )
+        _validate_safe_text(warning, "Ghidra warning", maximum_bytes=_MAX_WARNING_BYTES)
         warnings.append(warning)
     if warnings != sorted(set(warnings)):
         raise ValueError("Ghidra result warnings must be unique and sorted")
@@ -1089,6 +1167,85 @@ def _read_regular_file(
         os.close(descriptor)
 
 
+def _hash_regular_file(
+    path: Path,
+    *,
+    description: str,
+    maximum_bytes: int,
+) -> tuple[int, str]:
+    descriptor = _open_regular_file(path, description)
+    try:
+        before = os.fstat(descriptor)
+        if before.st_size < 1:
+            raise ValueError(f"{description} must not be empty")
+        if before.st_size > maximum_bytes:
+            raise ValueError(f"{description} exceeds its byte bound")
+        digest = _sha256_descriptor(descriptor, before.st_size, description)
+        after = os.fstat(descriptor)
+        if _file_identity(before) != _file_identity(after):
+            raise ValueError(f"{description} changed while hashing")
+        return before.st_size, digest
+    finally:
+        os.close(descriptor)
+
+
+def _copy_program_archive(
+    source: Path,
+    destination: Path,
+    *,
+    expected_size: int,
+    expected_sha256: str,
+    maximum_bytes: int,
+) -> None:
+    size, sha256 = _hash_regular_file(
+        source,
+        description="Ghidra native program archive",
+        maximum_bytes=maximum_bytes,
+    )
+    if size != expected_size or sha256 != expected_sha256:
+        raise ValueError(
+            "Ghidra native program archive does not match its result record"
+        )
+    descriptor = _open_regular_file(source, "Ghidra native program archive")
+    created = False
+    try:
+        before = os.fstat(descriptor)
+        digest = hashlib.sha256()
+        offset = 0
+        with destination.open("xb") as output:
+            created = True
+            while offset < before.st_size:
+                chunk = os.pread(
+                    descriptor,
+                    min(_READ_BYTES, before.st_size - offset),
+                    offset,
+                )
+                if not chunk:
+                    raise ValueError(
+                        "Ghidra native program archive was truncated while copying"
+                    )
+                output.write(chunk)
+                digest.update(chunk)
+                offset += len(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        after = os.fstat(descriptor)
+        if _file_identity(before) != _file_identity(after):
+            raise ValueError("Ghidra native program archive changed while copying")
+        if offset != expected_size or digest.hexdigest() != expected_sha256:
+            raise ValueError("Ghidra native program archive changed while copying")
+        destination.chmod(0o444)
+    except BaseException:
+        if created:
+            try:
+                destination.unlink()
+            except FileNotFoundError:
+                pass
+        raise
+    finally:
+        os.close(descriptor)
+
+
 def _sha256_descriptor(descriptor: int, size: int, description: str) -> str:
     digest = hashlib.sha256()
     offset = 0
@@ -1162,7 +1319,9 @@ def _validate_json_tree(value: Any) -> int:
                 try:
                     key.encode("utf-8")
                 except UnicodeEncodeError as error:
-                    raise ValueError("Ghidra JSON contains invalid object key") from error
+                    raise ValueError(
+                        "Ghidra JSON contains invalid object key"
+                    ) from error
                 pending.append((item, depth + 1))
             continue
         if isinstance(selected, list):
@@ -1181,8 +1340,10 @@ def _validate_format(value: Any) -> None:
 
 
 def _validate_sha256(value: Any, name: str) -> None:
-    if not isinstance(value, str) or len(value) != 64 or any(
-        character not in "0123456789abcdef" for character in value
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(character not in "0123456789abcdef" for character in value)
     ):
         raise ValueError(f"{name} must be a lowercase SHA-256 digest")
 
@@ -1285,9 +1446,7 @@ def _sanitised_diagnostic_tail(
         character if character.isprintable() else " " for character in decoded
     )
     rendered = " ".join(printable.split())
-    return rendered.encode("utf-8")[:maximum_bytes].decode(
-        "utf-8", errors="ignore"
-    )
+    return rendered.encode("utf-8")[:maximum_bytes].decode("utf-8", errors="ignore")
 
 
 def _write_all(descriptor: int, payload: bytes) -> None:
@@ -1340,6 +1499,10 @@ __all__ = [
     "CONTAINER_REQUEST",
     "GHIDRA_VERSION_FILE",
     "OUTPUT_ROOT",
+    "PROGRAM_ARCHIVE_FORMAT",
+    "PROGRAM_ARCHIVE_NAME",
+    "PROGRAM_ARCHIVE_PATH",
+    "PROGRAM_ARCHIVE_VOLUME_ROOT",
     "PROJECT_ROOT",
     "REQUEST_SCHEMA",
     "RESULT_SCHEMA",

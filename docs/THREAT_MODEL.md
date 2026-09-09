@@ -1,18 +1,20 @@
 # Resurgam threat model
 
-Resurgam currently has two implemented alpha surfaces:
+Resurgam currently has three implemented alpha surfaces:
 
 - A Docker-backed reconstruction boundary for deterministic Linux x86-64
   command-line programs with JSON-compatible inputs and outputs
 - A local, single-user technical-intelligence case store with bounded passive
   collectors, supplied-artifact ingestion and static analysis, and one
   deterministic graph-review agent
-- A loopback-only, read-only analyst workbench that projects one selected local
-  case through a bounded API to packaged React assets
+- A loopback-only analyst workbench that projects one selected local case to
+  packaged React assets and accepts bounded, explicit software intake,
+  inspection, comparison, supplied-report import, and review actions, with a
+  separate no-tool assistant for source-cited explanation requests
 
 Multi-user isolation, general authenticated collection, active scanning,
-arbitrary website collection, remote artifact acquisition, and model-driven
-agents are not implemented security boundaries.
+arbitrary website collection, remote artifact acquisition, and autonomous
+model-driven or tool-using agents are not implemented security boundaries.
 
 ## Security objectives
 
@@ -42,6 +44,8 @@ agents are not implemented security boundaries.
 - Embargoed vulnerability research and coordinated-disclosure communications
 - The dashboard launch token and integrity of the case projection shown to the
   analyst
+- Model-provider API keys held by the operating-system keyring and the bounded
+  case context intentionally disclosed by an analyst question
 
 Analysis artifacts are not confidentiality-neutral. Raw fixed arguments and
 explicit environment values are hashed in request provenance, but probe
@@ -60,9 +64,13 @@ Case-attached ELF inventory and optional Ghidra enrichment use separate typed
 Docker tool profiles. The inventory profile mounts the input, reviewed
 adapter, and strict request as copied, rehashed, read-only files. The Ghidra
 profile adds exactly one reviewed exporter mount and fixes both the image
-version and in-container launcher path. It writes its project and results only
-to bounded tmpfs and returns a strict, bounded JSON document bundle. The old
-host-process Ghidra backend is retired and fails closed.
+version and in-container launcher path. It writes its project and semantic
+results only to bounded tmpfs and returns a strict, bounded JSON document
+bundle. One size-limited native GZF crosses the stopped-container boundary via
+an anonymous Docker-managed volume. The old host-process analysis backend is
+retired and fails closed. Native desktop inspection is a distinct,
+operator-requested handoff after analysis; it is not part of the containerized
+analysis boundary.
 
 ### Case-bound reconstruction planning
 
@@ -140,7 +148,32 @@ identity, installed Ghidra version, every output file, indexed reference, JSON
 shape, and byte/count/path bounds before host materialisation. Its immutable
 receipt records the resolved image ID, fixed profile, request, analyser
 metadata, limits, input, adapter, exporter-bound configuration, and semantic
-output digest.
+output digest. On success Docker stops but does not automatically remove the
+container: Resurgam verifies its run label and immutable container ID, copies
+only the fixed `program.gzf` path from its anonymous output volume, checks the
+copied file against the adapter's bounded size and SHA-256 record, and then
+verifies forced cleanup of both container and anonymous volume. No writable
+host path is mounted.
+
+`resurgam ghidra open` re-verifies the immutable publication and GZF, requires
+the recorded Ghidra version, imports into a separate mutable project with
+`-noanalysis`, writes a bounded snapshot of the case graph and knowledge model,
+and starts the official `ghidraRun` launcher with that snapshot's SHA-256 and
+the non-secret case, analysis, package-root, workspace, Python, and artifact
+identities needed by the optional assistant. The native Java/Swing provider
+resolves only the fixed snapshot beside the active project, verifies both its
+digest and the active program's executable SHA-256 before parsing, and links
+eligible records back to Ghidra program addresses. Its **Ask** tab starts the
+same loopback assistant server as a child process, validates one canonical
+readiness record and 256-bit bearer token, fixes requests to that loopback
+origin, and destroys the helper when the program changes or the provider is
+disposed. The provider key is retrieved by that Python child from the OS
+keyring; it is never included in the Ghidra environment or Java request. A
+later Ghidra launch without the Resurgam command falls
+back to the adjacent digest sidecar. This intentionally moves packed-program
+and snapshot parsing into the trusted host Ghidra installation and is therefore
+unsuitable for hostile artifacts outside a disposable VM or lab. The mutable
+project, snapshot, and sidecar are convenience workspace state, not evidence.
 
 Every release must exercise an owned fixture through this real Docker path.
 Argument-vector unit tests alone are not sufficient evidence that the runtime
@@ -236,33 +269,162 @@ These controls protect integrity and reproducibility on one trusted local
 account. They do not provide an append-only audit log, encrypted deletion,
 multi-user confidentiality, or proof that an upstream assertion is correct.
 
-### Read-only analyst workbench
+### Local analyst workflow and contextual assistant
 
 `resurgam dashboard --case CASE` starts an ephemeral HTTP server for one
-validated case. The server binds to loopback and serves only the packaged
-frontend and versioned, allowlisted `GET` endpoints. It does not expose a
+validated case. `resurgam dashboard --new-case NAME` creates a case and opens
+the guided Start screen. The server binds to loopback and serves the packaged
+frontend and versioned, allowlisted case projections. Read projections use
+`GET`; selected-case workflow `POST` routes accept explicit local actions.
+The separate `POST /assistant/chat` route can call the configured model but
+cannot write case state or invoke workflow actions. The service does not expose a
 general filesystem route, SQLite connection, raw artifact store, collector
 body store, or analyser-output directory to the browser. Lists and graph
 neighbourhoods use fixed maximum page sizes and opaque cursors.
 
+Under `/api/v1/cases/CASE/workflow`, the mutation routes are limited to:
+
+- `/upload`: raw file bytes, one percent-encoded basename of at most 240 UTF-8
+  bytes, and a 32 MiB file limit. The service snapshots a private temporary
+  file into the existing content-addressed artifact store; supplied names
+  never select a host path or remote URL. Upload allowance is reserved before
+  ingestion, including failed or interrupted submissions, up to 128 submissions
+  or 512 MiB per case. One upload body is admitted at a time per server.
+- `/reports`: at most 4 MiB of CycloneDX or static capa JSON, a bounded basename,
+  and one selected-case artifact ID. Reports share the artifact upload allowance
+  and body-admission slot. No caller-selected scanner, command, or URL is accepted.
+- `/jobs`: an existing selected-case artifact ID and one fixed action:
+  `analyse`, `decompose`, or `compare`. Comparison additionally requires a
+  distinct selected-case candidate artifact ID and uses a fixed question.
+  These operations publish through the existing case APIs; they accept no
+  arbitrary command, path, image, analyser configuration, or network target.
+- `/jobs/ID/cancel`: cancellation of a queued check only. Running checks return
+  a conflict and must finish; closing the dashboard cancels queued work while
+  an active worker may still record its result. Unfinished records recovered
+  after a process restart become `interrupted` and are not resumed automatically.
+- `/reviews`: an existing artifact ID, `reviewed` or `follow-up`, and a note of
+  at most 2,000 characters. Notes are analyst-authored workflow records, not
+  evidence, assessed findings, or proof that software is safe.
+
+Workflow requests validate bearer authority, selected case, Host, and Origin
+before reading their bodies. They require one declared content type and
+content length, reject transfer encoding and deferred bodies, apply a bounded
+read timeout, and close the connection after each mutation request. JSON
+actions are capped at 16 KiB and reject unknown fields and duplicate keys.
+There is one serial worker and at most eight queued checks, 200 stored jobs,
+and 500 stored reviews. GET responses retain active and recently finished
+checks within 50 job records and the latest 100 reviews, with truncation flags.
+Workflow history uses private `0700` directories and `0600` regular files,
+symlink checks, atomic replacement with fsync, and an 8 MiB state-file bound.
+An exclusive process lock prevents competing dashboard writers for one case;
+it does not lock out independent CLI case operations or provide a multi-user
+transaction or audit boundary. Reading an untouched workflow creates no
+workflow files; recovering prior unfinished jobs at server startup can update
+existing workflow history.
+
+Report imports retain the supplied bytes and provenance and publish graph,
+claim, coverage, and evidence-link changes in a transaction. A late dashboard
+snapshot-limit rejection rolls those database changes back; reserved upload
+allowances are not refunded. The browser and `integrations import` CLI use
+4 MiB, depth-32 bounds, with at most 1,000 CycloneDX components or capa rules.
+Both parse data on the host and never install or invoke Syft, capa, or another
+scanner. The existing case-wide `sbom import` retains its separate configurable
+limits and accepts optional `--artifact` association.
+
+capa imports require current static-report metadata and an exact
+`meta.sample.sha256` match to the selected artifact. Dynamic reports, unsupported
+sample formats, malformed records, and ambiguous JSON fail import. Displayed
+capabilities retain only names, namespaces, descriptions, static scopes, and
+match counts; library and subscope helpers are omitted with an explicit count
+and gap. Supported CycloneDX 1.4–1.6 inventories reject a conflicting root
+SHA-256; absence of that digest is labelled `user-associated`. Matching a
+supplied digest authenticates neither the producer nor its claims. Neither
+format confirms component presence, runtime behavior, or software safety.
+
+Authenticated `GET`/`HEAD` routes under `/artifacts/ID` return a bounded
+`/integrations` projection and `/export?format=markdown|cyclonedx` downloads
+limited to 8 MiB. Membership and evidence are filtered through the selected
+artifact's own manifest and report links, without following another artifact's
+shared package-version associations. Exports preserve evidence basis and gaps;
+Markdown additionally includes only that artifact's saved review notes, labelled
+as analyst assessments. Untrusted Markdown text is escaped. Raw report bodies,
+capa rule source, and private storage paths are not exported. Read-only helper
+sessions can read saved notes without acquiring workflow write authority.
+
+Static inspection uses the existing fixed analysis profile with Ghidra
+disabled. It can invoke the existing Docker inventory tool for supported
+native inputs, but never executes the uploaded program. Archive inspection
+uses the existing host parser at depth one with 1,000 entries, 32 MiB per
+member, 64 MiB total expanded bytes, and a cooperative 30-second deadline.
+Comparison reads the saved artifacts and analysis publications. None of these
+workflow actions starts network collection or behavioral reconstruction.
+Host parsing, cooperative timeouts, and per-case allowances retain the
+limitations described elsewhere in this model; these are not global disk
+quotas or a malware-analysis boundary.
+
+The assistant receives a typed page name, an optional exact artifact ID for
+software context, and, for code, an exact analysis and indexed function ID.
+Selected software context excludes case-wide findings and includes only its
+bound analyses; a selected code publication must match the artifact digest.
+The native Ghidra assistant helper starts with workflow mutations disabled.
+The assistant never accepts browser-supplied evidence text or a
+filesystem path. The server resolves that descriptor through the same bounded
+repository and manifest-verifying Ghidra readers as the visible page, builds
+an explicit list of citable projections, and rejects mixed or unknown fields.
+Requests require the process bearer token and same-origin/host checks, strict
+duplicate-free JSON, a declared JSON content type, no transfer encoding, and a
+64 KiB request bound. History must be an alternating user/assistant sequence
+of no more than twelve messages and 24,000 characters. The total provider
+context is capped at 192 KiB.
+
 Each launch generates a 256-bit bearer token scoped to that server process.
 The CLI places it in the browser URL fragment, which is not sent in the first
 HTTP request. The React bootstrap consumes the fragment, removes it from the
-visible URL/history entry, and retains it only in memory for authenticated API
-requests. API responses are non-cacheable. Refreshing or directly opening the
-asset files does not silently mint authority.
+visible URL/history entry, and retains it in memory and the tab's
+`sessionStorage` for authenticated API requests. The storage key includes the
+validated selected case; browser origin and tab session provide the remaining
+storage scope. Reloading that case can reuse an existing launch token without
+adding it to cookies, `localStorage`, query parameters, or history state. A new
+valid fragment replaces the remembered token; an explicit malformed or
+duplicate token is rejected and clears the remembered entry for that case.
+Storage access failures are handled without preventing a fresh fragment launch,
+but a blocked storage read cannot restore authority after a reload.
+
+Session storage follows the browser's tab lifecycle and session-restore rules;
+duplicating or restoring a tab may copy or retain its storage. Same-origin
+scripts and extensions with sufficient access can read it. The token remains
+bound to its server process and becomes unusable when that process ends. API
+responses are non-cacheable. Refreshing or directly opening asset files does
+not mint new authority or recover a token for another case or origin.
 
 Case and analyser strings are untrusted display data. React renders them as
 text; the workbench has no raw-HTML facility, third-party CDN asset, telemetry,
 or browser-to-source network collector. The v1 UI shows summaries, bounded
 graph records, artifacts and analyses, assessed findings, observations, and
 tool-run receipts. It deliberately omits raw payload bodies, artifact bytes,
-private stored paths, and arbitrary analyser files. A completed Ghidra analysis
-adds semantic routes only: the server resolves the exact case analysis entity,
-recomputes the immutable publication manifest, validates every indexed
-document, rejects links and special files, caps decompilation at 65,536
-characters, and pages CFG, p-code, function, import, string, and call-graph
+private stored paths, and arbitrary analyser files. The dashboard presents a
+bounded, read-only Code evidence view and a native-desktop handoff rather than
+an editable reverse-engineering environment or general analyser filesystem.
+Semantic routes still resolve the exact case
+analysis entity, recompute the immutable publication manifest, validate every
+indexed document, reject links and special files, cap decompilation at 65,536
+characters, and page disassembly, CFG, p-code, function, import, string, and call-graph
 records. Clients never supply filesystem paths.
+
+No provider request occurs during bootstrap, navigation, status checks, or
+context previews. `resurgam ai configure --provider openai` reads the key
+without echo and stores it through a positive-priority OS `keyring` backend.
+The browser, URL fragment, case database, workspace, Ghidra project, and Ghidra
+launch environment never receive the key. A submitted question uses a fixed
+`api.openai.com:443` TLS connection, no tools or redirects, structured JSON
+output, `store: false`, bounded time/bytes/tokens, and sanitised provider
+errors. `store: false` does not override provider abuse-monitoring, account,
+regional, or retention terms; those remain an operator data-processing
+decision. Collected text is marked as untrusted evidence data in higher-priority
+instructions. Returned citation IDs are accepted only if they map to a source
+declared before the request. Answers render as plain text, are explicitly
+non-authoritative, and are not persisted as observations, claims, findings, or
+dispositions.
 
 This design reduces accidental exposure; it is not a remote service security
 boundary. Loopback does not defend against malicious processes running as the
@@ -270,8 +432,14 @@ same account, hostile browser extensions, a compromised browser, or an
 operator forwarding the port. The bearer token is not a user identity, there
 is no TLS, login, role model, multi-tenant policy, or remote deployment mode,
 and the workbench must not be placed behind a proxy or tunnel. The API cannot
-start collectors, tools, agents, or target execution. Those mutations remain
-explicit CLI operations and are outside the dashboard process's authority.
+start collectors, model tools, agents, Ghidra, or target execution. The
+assistant intentionally sends selected case projections to a third-party
+provider after the analyst asks; source labels are a preview, not a complete
+data-loss-prevention or sensitivity classifier. Collection, agents, Ghidra
+launch, and target execution remain explicit CLI actions outside the dashboard
+workflow. Only the fixed intake, report-import, inspection, comparison, note,
+and queued-job cancellation routes above may mutate local state through the
+browser.
 
 ### Implemented collectors
 
@@ -360,7 +528,7 @@ Every current collection or derivation is labelled:
   bounded HTTPS-root surface.
 - **Authenticated:** GitHub release metadata using the explicitly named token
   environment variable.
-- **Supplied:** a local file deliberately added by the user.
+- **Supplied:** a local artifact or external report deliberately added by the user.
 - **Derived:** static analysis and deterministic agent output.
 
 No active collector is registered. A domain, organisation name, related
@@ -515,7 +683,7 @@ SBOM and licence inventory, and isolate plug-ins. A compromised collector,
 model provider, feed, or update service can poison evidence or exfiltrate case
 data.
 
-### Current agent and future model threats
+### Current deterministic agent, contextual assistant, and future model threats
 
 The current `public-surface` agent is deterministic, network-free, and
 model-free. It operates only on an existing graph snapshot, validates entity
@@ -524,10 +692,19 @@ informational findings. Its output can still be misunderstood: a public DNS
 relationship is not proof of ownership, service reachability, vulnerability,
 or authority to scan.
 
-Future model-driven or tool-using agents introduce prompt injection,
-hallucinated facts, unintended scope expansion, credential selection,
-excessive collection, sensitive-data disclosure, and unsafe report wording.
-They must:
+The optional contextual assistant is model-driven but has no tools and no case
+write path. Its least-privilege page/function adapters, untrusted-data
+instruction, strict output schema, mapped citations, plain-text rendering, and
+non-authoritative label reduce—not eliminate—prompt injection, hallucination,
+unsafe wording, or accidental disclosure. A citation proves only that the
+source was supplied to the model; it does not prove that the answer accurately
+interpreted it. Analysts must inspect the underlying Resurgam record or Ghidra
+code before changing a disposition. Do not submit a question when the listed
+context is not approved for processing by the configured provider.
+
+Future autonomous model-driven or tool-using agents additionally introduce
+unintended scope expansion, credential selection, excessive collection, and
+unsafe actions. They must:
 
 - Receive least-privilege case views and tools
 - Treat all collected and tool-produced text as untrusted

@@ -1,0 +1,247 @@
+.workflow-view {
+  max-width: 80rem;
+}
+
+.workflow-goals {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.workflow-goals legend,
+.workflow-step > h2 {
+  margin-bottom: 1rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.workflow-goals__options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.workflow-goal {
+  display: flex;
+  gap: 0.7rem;
+  padding: 1rem 0;
+  border-bottom: 2px solid var(--line);
+  cursor: pointer;
+}
+
+.workflow-goal--selected {
+  border-bottom-color: var(--text);
+}
+
+.workflow-goal input {
+  flex: none;
+  margin: 0.2rem 0 0;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--text);
+}
+
+.workflow-goal strong,
+.workflow-goal > span > span {
+  display: block;
+}
+
+.workflow-goal > span > span {
+  margin-top: 0.5rem;
+  color: var(--text-soft);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.workflow-step {
+  padding: 1.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.workflow-step p,
+.workflow-next p {
+  color: var(--text-soft);
+  line-height: 1.6;
+}
+
+.workflow-intake,
+.workflow-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem;
+}
+
+.workflow-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.workflow-field label {
+  font-size: 0.88rem;
+  font-weight: 650;
+}
+
+.workflow-field select,
+.workflow-field textarea,
+.workflow-field input[type="file"] {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.7rem;
+  padding: 0.65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-0);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.workflow-field textarea {
+  resize: vertical;
+}
+
+.workflow-field input::file-selector-button {
+  margin-right: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.workflow-field .muted-copy {
+  font-size: 0.8rem;
+}
+
+.workflow-checks > div {
+  padding: 1rem 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.workflow-checks h3 {
+  font-size: 0.95rem;
+}
+
+.workflow-checks p {
+  margin-top: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.workflow-comparison {
+  margin-top: 1.5rem;
+  padding: 1.5rem 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.workflow-comparison form {
+  display: grid;
+  gap: 1rem;
+}
+
+.workflow-comparison h3 {
+  margin-bottom: 0.6rem;
+}
+
+.workflow-jobs,
+.workflow-reviews {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1.5rem;
+}
+
+.workflow-job,
+.workflow-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.workflow-job {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.workflow-job > div:first-child,
+.workflow-next > div {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.workflow-job p,
+.workflow-next p {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+}
+
+.workflow-job__actions,
+.workflow-step .button-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.workflow-feedback {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-soft);
+  line-height: 1.6;
+}
+
+.workflow-feedback[role="alert"] {
+  border-top-color: var(--text);
+}
+
+.workflow-feedback p {
+  margin-bottom: 0.8rem;
+}
+
+.workflow-review-form {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+
+.workflow-review-form .workflow-field {
+  width: 100%;
+}
+
+.workflow-review {
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.workflow-review > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.workflow-review time {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.workflow-review p {
+  margin: 0.8rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 800px) {
+  .workflow-goals__options,
+  .workflow-intake,
+  .workflow-checks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

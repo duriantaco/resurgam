@@ -67,6 +67,11 @@ MAX_INVESTIGATION_GAPS = 128
 MAX_INVESTIGATION_ACTIONS = 64
 MAX_INVESTIGATION_ENTITY_KINDS = 64
 MAX_INVESTIGATION_GAPS_PER_ITEM = 8
+MAX_CODE_CONTEXT_FINDINGS = 64
+MAX_CODE_CONTEXT_EVIDENCE = 64
+MAX_CODE_CONTEXT_RELATIONSHIPS = 128
+MAX_CODE_CONTEXT_PROVENANCE = 16
+MAX_CODE_CONTEXT_SOURCES = 8
 
 _GRAPH_SNAPSHOT_COUNT_KEYS = (
     "entities",
@@ -88,9 +93,7 @@ _CLAIM_SNAPSHOT_COUNT_KEYS = (
 )
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-_INFRASTRUCTURE_LINK_KINDS = frozenset(
-    {"ip", "web-service", "tls-certificate"}
-)
+_INFRASTRUCTURE_LINK_KINDS = frozenset({"ip", "web-service", "tls-certificate"})
 _ARTIFACT_INFRASTRUCTURE_CAPABILITIES = frozenset(
     {"dns.resolve-addresses", "web.https-root"}
 )
@@ -330,6 +333,7 @@ class DashboardRepository:
             record for record in snapshot["entities"] if record["kind"] == "artifact"
         ]
         infrastructure_index = _build_infrastructure_index(snapshot)
+        source_names = _artifact_source_names(snapshot)
         coverage_index = _build_artifact_coverage_index(snapshot)
         coverage_source_truncated = snapshot.get("coverage_truncated") is True
         return self._page(
@@ -339,6 +343,7 @@ class DashboardRepository:
             filters={},
             project=lambda record: _project_artifact(
                 record,
+                source_name=source_names.get(str(record["id"])),
                 infrastructure=_project_artifact_infrastructure(
                     snapshot,
                     record,
@@ -375,9 +380,13 @@ class DashboardRepository:
         )
 
     def comparisons(self, page: PageRequest) -> dict[str, object]:
+        from resurgam.intelligence.verification_reports import comparison_verification_index
+
+        snapshot = self._snapshot(include_verification_evidence=True)
+        verification = comparison_verification_index(snapshot)
         records = [
             record
-            for record in self._snapshot()["entities"]
+            for record in snapshot["entities"]
             if record["kind"] == "artifact-comparison"
         ]
         # Comparison records carry bounded before/after evidence. A dedicated
@@ -392,7 +401,9 @@ class DashboardRepository:
             records,
             bounded_page,
             filters={},
-            project=_project_comparison,
+            project=lambda record: _project_comparison(
+                record, verification=verification.get(record["id"])
+            ),
             schema="resurgam.dashboard.comparisons-page.v1",
         )
 
@@ -417,6 +428,142 @@ class DashboardRepository:
             project=lambda record: record,
             schema="resurgam.dashboard.tool-runs-page.v1",
         )
+
+    def code_evidence_context(
+        self,
+        publication: Mapping[str, Any],
+    ) -> dict[str, object]:
+        """Join one verified Ghidra function to its case graph and evidence."""
+
+        if not isinstance(publication, Mapping):
+            raise DashboardQueryError(
+                "ghidra_context_unavailable",
+                "verified function context is unavailable",
+                status=409,
+            )
+        function = _mapping(publication.get("function"))
+        analysis_id = _text(publication.get("analysis_id"), 96)
+        result_sha256 = _text(publication.get("result_sha256"), 64)
+        artifact_sha256 = _text(publication.get("artifact_sha256"), 64)
+        output_sha256 = _text(publication.get("output_sha256"), 64)
+        function_id = _text(function.get("id"), 512)
+        entry = _text(function.get("entry"), 512)
+        if (
+            not re.fullmatch(r"entity_[0-9a-f]{64}", analysis_id)
+            or not _SHA256.fullmatch(result_sha256)
+            or not _SHA256.fullmatch(artifact_sha256)
+            or not _SHA256.fullmatch(output_sha256)
+            or not function_id
+            or not entry
+        ):
+            raise DashboardQueryError(
+                "ghidra_context_unavailable",
+                "verified function context is unavailable",
+                status=409,
+            )
+
+        with CaseStore.open(self.workspace, self.case_slug) as case:
+            with case.transaction():
+                candidates = _find_function_entities(
+                    case,
+                    artifact_sha256=artifact_sha256,
+                    result_sha256=result_sha256,
+                    function_id=function_id,
+                    entry=entry,
+                )
+                entity = candidates[0] if len(candidates) == 1 else None
+                entity_id = str(entity["id"]) if entity is not None else None
+                relationships, relationship_count = _function_relationships(
+                    case,
+                    entity_id,
+                )
+                related = _related_function_entities(
+                    case,
+                    entity_id,
+                    relationships,
+                )
+                findings, finding_count = _function_findings(case, entity_id)
+                evidence, evidence_count = _finding_evidence(case, findings)
+        if len(candidates) > 1:
+            raise DashboardQueryError(
+                "ghidra_context_ambiguous",
+                "function context maps to more than one case entity",
+                status=409,
+            )
+
+        provenance: list[dict[str, object]] = []
+        if entity is not None:
+            for value in _mapping_items(
+                _mapping(entity.get("properties")).get("provenance")
+            )[:MAX_CODE_CONTEXT_PROVENANCE]:
+                tool = _mapping(value.get("tool"))
+                source = _mapping(value.get("source"))
+                provenance.append(
+                    {
+                        "tool": {
+                            "name": _text(tool.get("name"), 256),
+                            "version": _text(tool.get("version"), 256),
+                            "sha256": _text(tool.get("sha256"), 64),
+                        },
+                        "configuration_sha256": _text(
+                            value.get("configuration_sha256"), 64
+                        ),
+                        "run_receipt_sha256": _text(
+                            value.get("run_receipt_sha256"), 64
+                        ),
+                        "output_manifest_sha256": _text(
+                            value.get("output_manifest_sha256"), 64
+                        ),
+                        "analysis_result_sha256": _text(
+                            value.get("analysis_result_sha256"), 64
+                        ),
+                        "source": {
+                            "path": _text(source.get("path"), 4_096),
+                            "size": _nonnegative_integer(source.get("size")) or 0,
+                            "sha256": _text(source.get("sha256"), 64),
+                        },
+                    }
+                )
+
+        sources = []
+        for value in _mapping_items(publication.get("sources"))[
+            :MAX_CODE_CONTEXT_SOURCES
+        ]:
+            sources.append(
+                {
+                    "path": _text(value.get("path"), 4_096),
+                    "size": _nonnegative_integer(value.get("size")) or 0,
+                    "sha256": _text(value.get("sha256"), 64),
+                }
+            )
+        return {
+            "schema_version": "resurgam.dashboard.code-evidence-context.v1",
+            "case_slug": self.case_slug,
+            "analysis_id": analysis_id,
+            "result_sha256": result_sha256,
+            "artifact_sha256": artifact_sha256,
+            "output_sha256": output_sha256,
+            "function": {
+                "id": function_id,
+                "name": _text(function.get("name"), 4_096),
+                "entry": entry,
+            },
+            "entity": _project_entity(entity) if entity is not None else None,
+            "related_entities": related,
+            "relationships": [
+                _project_relationship(record) for record in relationships
+            ],
+            "findings": findings,
+            "evidence": evidence,
+            "provenance": provenance,
+            "sources": sources,
+            "truncated": {
+                "relationships": relationship_count
+                > MAX_CODE_CONTEXT_RELATIONSHIPS,
+                "findings": finding_count > MAX_CODE_CONTEXT_FINDINGS,
+                "evidence": evidence_count > MAX_CODE_CONTEXT_EVIDENCE,
+            },
+        }
 
     def graph(
         self,
@@ -617,6 +764,7 @@ class DashboardRepository:
         self,
         *,
         include_artifact_coverage: bool = False,
+        include_verification_evidence: bool = False,
     ) -> dict[str, Any]:
         with CaseStore.open(self.workspace, self.case_slug) as case:
             with case.transaction():
@@ -651,9 +799,12 @@ class DashboardRepository:
             "observations": list(graph["observations"]),
             "findings": list(graph["findings"]),
         }
+        if include_verification_evidence:
+            snapshot["evidence_links"] = graph["evidence_links"]
         if include_artifact_coverage:
             snapshot["coverage"] = coverage
             snapshot["coverage_truncated"] = coverage_truncated
+            snapshot["artifact_evidence_links"] = graph["evidence_links"]["entities"]
         return snapshot
 
     def _page(
@@ -984,9 +1135,7 @@ def _build_infrastructure_index(
     return (
         entities,
         {
-            subject_id: tuple(
-                sorted(records, key=lambda item: str(item.get("id", "")))
-            )
+            subject_id: tuple(sorted(records, key=lambda item: str(item.get("id", ""))))
             for subject_id, records in subject_entities.items()
         },
         {
@@ -1017,9 +1166,8 @@ def _build_artifact_coverage_index(
             continue
         capability = value.get("capability")
         subject_id = value.get("subject_id")
-        if (
-            capability not in _ARTIFACT_INFRASTRUCTURE_CAPABILITIES
-            or not isinstance(subject_id, str)
+        if capability not in _ARTIFACT_INFRASTRUCTURE_CAPABILITIES or not isinstance(
+            subject_id, str
         ):
             continue
         gaps = _text_list(
@@ -1221,9 +1369,7 @@ def _project_infrastructure_lead(
     coverage_records: tuple[dict[str, object], ...] = ()
     if hostname is not None:
         coverage_records = coverage_index.get(Subject("domain", hostname).id, ())
-    selected_coverage = coverage_records[
-        :MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_PER_LEAD
-    ]
+    selected_coverage = coverage_records[:MAX_ARTIFACT_INFRASTRUCTURE_COVERAGE_PER_LEAD]
     coverage_omitted = max(0, len(coverage_records) - len(selected_coverage))
     if coverage_source_truncated:
         collection_state = "unknown"
@@ -1241,8 +1387,7 @@ def _project_infrastructure_lead(
         if coverage_omitted == 1:
             omission_suffix = " was"
         collection_gaps.append(
-            f"{coverage_omitted} older coverage record"
-            f"{omission_suffix} omitted."
+            f"{coverage_omitted} older coverage record{omission_suffix} omitted."
         )
     return {
         "id": _text(candidate.id, 128),
@@ -1387,14 +1532,63 @@ def _indicator_uncertainty(
     return "The reference may be dead code, test data, or an inactive endpoint."
 
 
+def _artifact_source_names(snapshot: Mapping[str, Any]) -> dict[str, str]:
+    """Use bounded supplied basenames, linked to the exact artifact and digest."""
+
+    artifacts = {
+        record["id"]: _mapping(record.get("properties")).get("sha256")
+        for record in snapshot["entities"]
+        if record["kind"] == "artifact"
+    }
+    observations = {record["id"]: record for record in snapshot["observations"]}
+    selected: dict[str, tuple[datetime, str, str]] = {}
+    for link in snapshot["artifact_evidence_links"]:
+        artifact_id = link["entity_id"]
+        digest = artifacts.get(artifact_id)
+        observation = observations.get(link["evidence_id"])
+        if (
+            not digest
+            or observation is None
+            or (
+                observation.get("collector") != "artifact.supplied"
+                or observation.get("mode") != "supplied"
+                or observation.get("raw_sha256") != digest
+            )
+        ):
+            continue
+        name = _mapping(observation.get("properties")).get("source_name")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or name in {".", ".."}
+            or len(name.encode("utf-8")) > 240
+            or any(ord(character) < 32 or ord(character) == 127 for character in name)
+            or "/" in name
+            or "\\" in name
+        ):
+            continue
+        candidate = (
+            _timestamp(str(observation["retrieved_at"])),
+            str(observation["id"]),
+            name,
+        )
+        if artifact_id not in selected or candidate > selected[artifact_id]:
+            selected[artifact_id] = candidate
+    return {artifact_id: value[2] for artifact_id, value in selected.items()}
+
+
 def _project_artifact(
     record: dict[str, Any],
     *,
     infrastructure: Mapping[str, object],
+    source_name: str | None = None,
 ) -> dict[str, object]:
     properties = _mapping(record.get("properties"))
+    projected = _project_entity(record)
     return {
-        **_project_entity(record),
+        **projected,
+        "label": source_name or projected["label"],
+        "source_name": source_name,
         "sha256": _optional_text(properties.get("sha256"), 64),
         "format": _optional_text(properties.get("format"), 128),
         "architecture": _optional_text(properties.get("architecture"), 128),
@@ -1443,7 +1637,9 @@ def _project_analysis(
     }
 
 
-def _project_comparison(record: dict[str, Any]) -> dict[str, object]:
+def _project_comparison(
+    record: dict[str, Any], *, verification: dict[str, Any] | None = None
+) -> dict[str, object]:
     properties = _mapping(record.get("properties"))
     dimensions = _mapping_items(properties.get("dimensions"))
     changes = _mapping_items(properties.get("changes"))
@@ -1502,7 +1698,7 @@ def _project_comparison(record: dict[str, Any]) -> dict[str, object]:
         ],
         "changes": projected_changes,
         "change_counts": change_counts,
-        "verification": None,
+        "verification": verification,
         "next_steps": [
             {
                 "capability": _text(item.get("capability"), 256),
@@ -1691,12 +1887,24 @@ def _project_comparison_change_counts(
 def _project_ghidra(value: object) -> dict[str, object]:
     record = _mapping(value)
     analyzer = _mapping(record.get("analyzer"))
+    archive = _mapping(record.get("program_archive"))
+    archive_size = archive.get("size")
+    archive_sha256 = archive.get("sha256")
     return {
         "selected": record.get("selected") is True,
         "available": record.get("available") is True,
         "status": _optional_text(record.get("status"), 64),
         "version": _optional_text(analyzer.get("ghidra_version"), 128),
         "receipt_sha256": _optional_text(record.get("receipt_sha256"), 64),
+        "native_program": (
+            archive.get("format") == "ghidra-program-gzf"
+            and archive.get("path") == "ghidra/program.gzf"
+            and isinstance(archive_size, int)
+            and not isinstance(archive_size, bool)
+            and archive_size > 0
+            and isinstance(archive_sha256, str)
+            and _SHA256.fullmatch(archive_sha256) is not None
+        ),
         "warnings": _text_list(record.get("warnings"), limit=32),
     }
 
@@ -1995,6 +2203,172 @@ def _project_finding(record: dict[str, Any]) -> dict[str, object]:
     }
 
 
+def _find_function_entities(
+    case: CaseStore,
+    *,
+    artifact_sha256: str,
+    result_sha256: str,
+    function_id: str,
+    entry: str,
+) -> list[dict[str, Any]]:
+    connection = case._require_open()
+    rows = connection.execute(
+        """
+        SELECT id
+        FROM entities
+        WHERE kind = ? AND properties_json LIKE ?
+        ORDER BY id
+        """,
+        ("native-function", f'%"artifact_sha256":"{artifact_sha256}"%'),
+    )
+    candidates: list[dict[str, Any]] = []
+    for row in rows:
+        entity = case.get_entity(str(row["id"]))
+        if entity is None:
+            continue
+        record = entity.to_dict()
+        properties = _mapping(record.get("properties"))
+        if properties.get("artifact_sha256") != artifact_sha256:
+            continue
+        provenance = _mapping_items(properties.get("provenance"))
+        if not any(
+            value.get("analysis_result_sha256") == result_sha256
+            and _mapping(value.get("tool")).get("name") == "ghidra.headless"
+            for value in provenance
+        ):
+            continue
+        records = _mapping_items(properties.get("records"))
+        if any(
+            value.get("source") == "ghidra"
+            and value.get("id") == function_id
+            and _same_code_address(value.get("entry"), entry)
+            for value in records
+        ):
+            candidates.append(record)
+            if len(candidates) > 1:
+                break
+    return candidates
+
+
+def _function_relationships(
+    case: CaseStore,
+    entity_id: str | None,
+) -> tuple[list[dict[str, Any]], int]:
+    if entity_id is None:
+        return [], 0
+    connection = case._require_open()
+    rows = list(
+        connection.execute(
+            """
+            SELECT id
+            FROM relationships
+            WHERE source_id = ? OR target_id = ?
+            ORDER BY id
+            LIMIT ?
+            """,
+            (entity_id, entity_id, MAX_CODE_CONTEXT_RELATIONSHIPS + 1),
+        )
+    )
+    records = []
+    for row in rows[:MAX_CODE_CONTEXT_RELATIONSHIPS]:
+        relationship = case.get_relationship(str(row["id"]))
+        if relationship is not None:
+            records.append(relationship.to_dict())
+    return records, len(rows)
+
+
+def _related_function_entities(
+    case: CaseStore,
+    entity_id: str | None,
+    relationships: Sequence[Mapping[str, Any]],
+) -> list[dict[str, object]]:
+    if entity_id is None:
+        return []
+    identifiers = sorted(
+        {
+            str(value)
+            for relationship in relationships
+            for value in (
+                relationship.get("source_id"),
+                relationship.get("target_id"),
+            )
+            if isinstance(value, str) and value != entity_id
+        }
+    )
+    records = []
+    for identifier in identifiers:
+        entity = case.get_entity(identifier)
+        if entity is not None:
+            records.append(_project_entity(entity.to_dict()))
+    return records
+
+
+def _function_findings(
+    case: CaseStore,
+    entity_id: str | None,
+) -> tuple[list[dict[str, object]], int]:
+    if entity_id is None:
+        return [], 0
+    connection = case._require_open()
+    rows = list(
+        connection.execute(
+            """
+            SELECT finding_id
+            FROM finding_entities
+            WHERE entity_id = ?
+            ORDER BY finding_id
+            LIMIT ?
+            """,
+            (entity_id, MAX_CODE_CONTEXT_FINDINGS + 1),
+        )
+    )
+    records = []
+    for row in rows[:MAX_CODE_CONTEXT_FINDINGS]:
+        finding = case.get_finding(str(row["finding_id"]))
+        if finding is not None:
+            records.append(_project_finding(finding.to_dict()))
+    return records, len(rows)
+
+
+def _finding_evidence(
+    case: CaseStore,
+    findings: Sequence[Mapping[str, object]],
+) -> tuple[list[dict[str, object]], int]:
+    identifiers = sorted(
+        {
+            value
+            for finding in findings
+            for value in finding.get("evidence_ids", [])
+            if isinstance(value, str)
+        }
+    )
+    count = len(identifiers)
+    records = []
+    for identifier in identifiers[:MAX_CODE_CONTEXT_EVIDENCE]:
+        observation = case.get_observation(identifier)
+        if observation is not None:
+            records.append(_project_observation(observation.to_dict()))
+    return records, count
+
+
+def _same_code_address(left: object, right: object) -> bool:
+    """Compare Ghidra RAM coordinates with normalised virtual addresses."""
+
+    def normalise(value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        selected = value
+        if selected.lower().startswith("ram:"):
+            selected = selected[4:]
+        if not re.fullmatch(r"(?:0[xX])?[0-9a-fA-F]+", selected):
+            return value
+        return f"0x{int(selected, 16):x}"
+
+    selected_left = normalise(left)
+    selected_right = normalise(right)
+    return selected_left is not None and selected_left == selected_right
+
+
 def _project_investigation_report(
     value: object,
     *,
@@ -2022,7 +2396,9 @@ def _project_investigation_report(
             answered_source.append(
                 {
                     "subject_id": _investigation_text(subject.get("subject_id"), 96),
-                    "subject_kind": _investigation_text(subject.get("subject_kind"), 48),
+                    "subject_kind": _investigation_text(
+                        subject.get("subject_kind"), 48
+                    ),
                     "subject_key": _investigation_text(subject.get("subject_key"), 192),
                     "capability": _investigation_text(capability.get("capability"), 96),
                     "coverage_ids": _investigation_text_list(
@@ -2101,9 +2477,7 @@ def _project_investigation_report(
             "tool_name": _investigation_text(item.get("tool_name"), 96),
             "tool_version": _investigation_text(item.get("tool_version"), 64),
             "mode": _investigation_text(item.get("mode"), 64),
-            "risk_class": _optional_investigation_text(
-                item.get("risk_class"), 64
-            ),
+            "risk_class": _optional_investigation_text(item.get("risk_class"), 64),
             "approval_required": item.get("approval_required") is True,
             "execution_sha256": _optional_investigation_text(
                 item.get("execution_sha256"), 64
@@ -2131,15 +2505,12 @@ def _project_investigation_report(
         if len(entity_counts) == MAX_INVESTIGATION_ENTITY_KINDS:
             break
     counts = {
-        "routed_subjects": _nonnegative_integer(known_counts.get("subjects"))
-        or 0,
+        "routed_subjects": _nonnegative_integer(known_counts.get("subjects")) or 0,
         "fully_covered_subjects": _nonnegative_integer(
             known_counts.get("subjects_fully_covered")
         )
         or 0,
-        "coverage_records": _nonnegative_integer(
-            known_counts.get("coverage_records")
-        )
+        "coverage_records": _nonnegative_integer(known_counts.get("coverage_records"))
         or 0,
         "answered_capabilities": len(answered_source),
         "open_capabilities": len(pending_source),
@@ -2170,9 +2541,7 @@ def _project_investigation_report(
             "subject_kind": _optional_investigation_text(
                 request.get("target_kind"), 48
             ),
-            "subject_key": _optional_investigation_text(
-                request.get("target_key"), 192
-            ),
+            "subject_key": _optional_investigation_text(request.get("target_key"), 192),
             "entity_counts": entity_counts,
             "entity_kinds_omitted": max(
                 0,
@@ -2261,8 +2630,7 @@ def _project_investigation_report(
             "unrouted": len(unrouted_source) > len(unrouted),
             "recorded_gaps": len(gaps_source) > len(gaps),
             "next_actions": (
-                actions.get("truncated") is True
-                or len(steps_source) > len(next_steps)
+                actions.get("truncated") is True or len(steps_source) > len(next_steps)
             ),
             "entity_kinds": len(entity_counts_source) > len(entity_counts),
         },
@@ -2274,7 +2642,14 @@ def _project_investigation_capability(record: dict[str, Any]) -> dict[str, objec
     if provider_kind not in {"collector", "analyzer"}:
         provider_kind = "unknown"
     status = _investigation_text(record.get("status"), 32)
-    if status not in {"absent", "complete", "failed", "not-applicable", "partial", "unavailable"}:
+    if status not in {
+        "absent",
+        "complete",
+        "failed",
+        "not-applicable",
+        "partial",
+        "unavailable",
+    }:
         status = _investigation_text(record.get("reason"), 32)
     if status not in {
         "absent",
@@ -2294,12 +2669,8 @@ def _project_investigation_capability(record: dict[str, Any]) -> dict[str, objec
         "provider": _investigation_text(record.get("provider"), 96),
         "provider_kind": provider_kind,
         "network_required": record.get("network_required") is True,
-        "disposition": _optional_investigation_text(
-            record.get("disposition"), 32
-        ),
-        "retry_policy": _optional_investigation_text(
-            record.get("retry_policy"), 32
-        ),
+        "disposition": _optional_investigation_text(record.get("disposition"), 32),
+        "retry_policy": _optional_investigation_text(record.get("retry_policy"), 32),
         "attempts": _nonnegative_integer(record.get("attempts")) or 0,
         "definition_sha256": _optional_investigation_text(
             record.get("definition_sha256"), 64

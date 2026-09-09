@@ -2,10 +2,17 @@ import type { AnalysisRecord, AnalyzerSummary } from "../../api/types";
 import { Badge, toneForStatus } from "../../components/Badge";
 import { compactId } from "../../lib/display";
 import { EcosystemSummary } from "./EcosystemSummary";
-import { GhidraExplorer } from "./GhidraExplorer";
 import { ContainerProfile, MobileProfile } from "./TargetProfileSummary";
 
-export function AnalysisCard({ analysis }: { readonly analysis: AnalysisRecord }) {
+export function AnalysisCard({
+  analysis,
+  caseSlug,
+  onOpenCode,
+}: {
+  readonly analysis: AnalysisRecord;
+  readonly caseSlug: string;
+  readonly onOpenCode?: () => void;
+}) {
   return (
     <article className="record-card">
       <header className="record-card__header">
@@ -96,12 +103,43 @@ export function AnalysisCard({ analysis }: { readonly analysis: AnalysisRecord }
             )}
           </>
         )}
-        {analysis.ghidra.selected && analysis.ghidra.available ? (
-          <GhidraExplorer analysisId={analysis.id} />
+        {analysis.ghidra.selected && analysis.ghidra.available && analysis.ghidra.native_program ? (
+          <div className="availability-note">
+            <p>
+              <button
+                className="context-link context-link--button"
+                type="button"
+                onClick={onOpenCode}
+              >
+                Inspect verified code and case evidence
+              </button>
+            </p>
+            <p>
+              This publication includes a native packed Ghidra program. Open it in Ghidra's official
+              desktop CodeBrowser:
+            </p>
+            <pre>
+              <code>{`resurgam ghidra open --case ${caseSlug} --analysis ${analysis.id}`}</code>
+            </pre>
+            <p>Then open the imported program in Ghidra's Project Manager.</p>
+          </div>
+        ) : analysis.ghidra.selected && analysis.ghidra.available ? (
+          <div className="availability-note">
+            <p>
+              <button
+                className="context-link context-link--button"
+                type="button"
+                onClick={onOpenCode}
+              >
+                Inspect verified code and case evidence
+              </button>
+            </p>
+            <p>The verified publication can be reviewed here without installing Ghidra desktop.</p>
+          </div>
         ) : (
           <p className="availability-note">
-            Semantic Ghidra documents become available here only after a completed, verified Ghidra
-            publication is attached to this analysis.
+            Code evidence and a native Ghidra project become available after a completed, verified
+            Ghidra publication is attached to this analysis.
           </p>
         )}
       </section>

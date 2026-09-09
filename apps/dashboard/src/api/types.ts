@@ -35,6 +35,175 @@ export interface CaseResponse {
   readonly case: CaseSummary;
 }
 
+export type AssistantView =
+  | "review"
+  | "findings"
+  | "code"
+  | "next-steps"
+  | "changes"
+  | "relationships"
+  | "software"
+  | "integrations"
+  | "evidence";
+
+export interface AssistantContextDescriptor {
+  readonly view: AssistantView;
+  readonly artifact_id?: string;
+  readonly analysis_id?: string;
+  readonly function_id?: string;
+}
+
+export type WorkflowAction = "analyse" | "decompose" | "compare";
+export type WorkflowJobStatus =
+  | "queued"
+  | "running"
+  | "complete"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export interface WorkflowJob {
+  readonly id: string;
+  readonly artifact_id: string;
+  readonly candidate_artifact_id?: string;
+  readonly action: WorkflowAction;
+  readonly status: WorkflowJobStatus;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly message: string;
+}
+
+export type ReviewOutcome = "reviewed" | "follow-up";
+
+export interface WorkflowReview {
+  readonly id: string;
+  readonly artifact_id: string;
+  readonly outcome: ReviewOutcome;
+  readonly note: string;
+  readonly created_at: string;
+}
+
+export interface WorkflowResponse {
+  readonly schema_version: "resurgam.dashboard.workflow.v1";
+  readonly enabled: boolean;
+  readonly max_upload_bytes: number;
+  readonly jobs: readonly WorkflowJob[];
+  readonly reviews: readonly WorkflowReview[];
+  readonly jobs_truncated?: boolean;
+  readonly reviews_truncated?: boolean;
+}
+
+export interface UploadedArtifact {
+  readonly artifact_id: string;
+  readonly sha256: string;
+  readonly name: string;
+}
+
+export type IntegrationReportFormat = "cyclonedx" | "capa";
+export type IntegrationExportFormat = "markdown" | "cyclonedx";
+
+export interface IntegrationComponent {
+  readonly id: string;
+  readonly name: string | null;
+  readonly version: string | null;
+  readonly declaration?: string | null;
+  readonly ecosystem: string | null;
+  readonly purl: string | null;
+  readonly basis: "manifest" | "lockfile" | "supplied";
+  readonly source_name: string | null;
+  readonly evidence_ids: readonly string[];
+}
+
+export interface IntegrationCapability {
+  readonly id: string;
+  readonly name: string | null;
+  readonly namespace: string | null;
+  readonly description: string | null;
+  readonly scope: string | null;
+  readonly match_count: number;
+  readonly evidence_ids: readonly string[];
+  readonly report_sha256: string;
+  readonly basis: "supplied";
+}
+
+export interface IntegrationReport {
+  readonly id: string;
+  readonly format: IntegrationReportFormat;
+  readonly name: string | null;
+  readonly sha256: string;
+  readonly imported_at: string;
+  readonly tool_name: string | null;
+  readonly tool_version: string | null;
+  readonly component_count: number;
+  readonly capability_count: number;
+  readonly status: string;
+  readonly binding: "matched-digest" | "user-associated";
+  readonly gaps: readonly string[];
+  readonly evidence_ids: readonly string[];
+}
+
+export interface IntegrationsResponse {
+  readonly schema_version: "resurgam.dashboard.integrations.v1";
+  readonly case_slug: string;
+  readonly artifact: { readonly id: string; readonly label: string; readonly sha256: string };
+  readonly components: readonly IntegrationComponent[];
+  readonly capabilities: readonly IntegrationCapability[];
+  readonly reports: readonly IntegrationReport[];
+  readonly counts: {
+    readonly components: number;
+    readonly capabilities: number;
+    readonly reports: number;
+  };
+  readonly gaps: readonly string[];
+  readonly truncated: {
+    readonly components: boolean;
+    readonly capabilities: boolean;
+    readonly reports: boolean;
+  };
+}
+
+export interface AssistantCitation {
+  readonly id: string;
+  readonly kind: string;
+  readonly label: string;
+  readonly locator: Readonly<Record<string, string>>;
+}
+
+export interface AssistantStatusResponse {
+  readonly schema_version: "resurgam.assistant.status.v1";
+  readonly available: boolean;
+  readonly configured: boolean;
+  readonly provider: string;
+  readonly model: string;
+  readonly keyring: string;
+  readonly setup: readonly string[];
+  readonly privacy: string;
+}
+
+export interface AssistantContextResponse {
+  readonly schema_version: "resurgam.assistant.context.v1";
+  readonly title: string;
+  readonly question: string;
+  readonly context_label: string;
+  readonly suggested_questions: readonly string[];
+  readonly sources: readonly AssistantCitation[];
+}
+
+export interface AssistantChatMessage {
+  readonly role: "user" | "assistant";
+  readonly content: string;
+}
+
+export interface AssistantAnswerResponse {
+  readonly schema_version: "resurgam.assistant.answer.v1";
+  readonly authoritative: false;
+  readonly answer: string;
+  readonly citations: readonly AssistantCitation[];
+  readonly follow_up_questions: readonly string[];
+  readonly model: string;
+  readonly context_label: string;
+}
+
 export type InvestigationCapabilityStatus =
   | "absent"
   | "complete"
@@ -267,6 +436,41 @@ export interface ComparisonChangeRecord {
   readonly evidence_ids: readonly string[];
 }
 
+export interface CompatibilityReport {
+  readonly id: string;
+  readonly sha256: string;
+  readonly imported_at: string;
+  readonly evidence_ids: readonly string[];
+  readonly cases: number;
+  readonly matched: number;
+  readonly mismatched: number;
+  readonly policy: {
+    readonly compare_stdout: boolean;
+    readonly compare_stderr: boolean;
+    readonly compare_exit: boolean;
+    readonly compare_filesystem: boolean;
+    readonly structured_json: boolean;
+    readonly require_raw_stdout_when_json: boolean;
+  };
+  readonly examples: readonly {
+    readonly case_id: string;
+    readonly input: unknown;
+    readonly differences: readonly {
+      readonly dimension: string;
+      readonly before: unknown;
+      readonly after: unknown;
+    }[];
+  }[];
+  readonly examples_truncated: boolean;
+}
+
+export interface CompatibilitySummary {
+  readonly status: "differences-reported" | "matches-reported" | "not-tested";
+  readonly reports: readonly CompatibilityReport[];
+  readonly total_reports: number;
+  readonly truncated: boolean;
+}
+
 export interface ComparisonRecord {
   readonly id: string;
   readonly report_sha256: string | null;
@@ -289,7 +493,7 @@ export interface ComparisonRecord {
     readonly retained: number;
     readonly retained_serialized_bytes: number | null;
   };
-  readonly verification: null;
+  readonly verification: CompatibilitySummary | null;
   readonly next_steps: readonly {
     readonly capability: string;
     readonly reason: string;
@@ -595,6 +799,7 @@ export interface GhidraSummary {
   readonly status: string | null;
   readonly version: string | null;
   readonly receipt_sha256: string | null;
+  readonly native_program: boolean;
   readonly warnings: readonly string[];
 }
 
@@ -845,6 +1050,24 @@ export interface GhidraControlFlow {
   readonly page: OffsetPageMetadata;
 }
 
+export interface GhidraDisassemblyInstruction {
+  readonly address: string;
+  readonly bytes: string;
+  readonly mnemonic: string;
+  readonly operands: readonly string[];
+  readonly length: number;
+  readonly flow_type: string;
+}
+
+export interface GhidraDisassembly {
+  readonly schema_version: "resurgam.dashboard.ghidra-disassembly.v1";
+  readonly analysis_id: string;
+  readonly result_sha256: string;
+  readonly function: GhidraFunctionIdentity;
+  readonly instructions: readonly GhidraDisassemblyInstruction[];
+  readonly page: OffsetPageMetadata;
+}
+
 export interface GhidraVarnode {
   readonly address: string;
   readonly offset: string;
@@ -873,4 +1096,45 @@ export interface GhidraPcode {
   readonly function: GhidraFunctionIdentity;
   readonly instructions: readonly GhidraPcodeInstruction[];
   readonly page: OffsetPageMetadata;
+}
+
+export interface CodeEvidenceSource {
+  readonly path: string;
+  readonly size: number;
+  readonly sha256: string;
+}
+
+export interface CodeEvidenceProvenance {
+  readonly tool: {
+    readonly name: string;
+    readonly version: string;
+    readonly sha256: string;
+  };
+  readonly configuration_sha256: string;
+  readonly run_receipt_sha256: string;
+  readonly output_manifest_sha256: string;
+  readonly analysis_result_sha256: string;
+  readonly source: CodeEvidenceSource;
+}
+
+export interface CodeEvidenceContext {
+  readonly schema_version: "resurgam.dashboard.code-evidence-context.v1";
+  readonly case_slug: string;
+  readonly analysis_id: string;
+  readonly result_sha256: string;
+  readonly artifact_sha256: string;
+  readonly output_sha256: string;
+  readonly function: GhidraFunctionIdentity;
+  readonly entity: EntityRecord | null;
+  readonly related_entities: readonly EntityRecord[];
+  readonly relationships: readonly RelationshipRecord[];
+  readonly findings: readonly FindingRecord[];
+  readonly evidence: readonly ObservationRecord[];
+  readonly provenance: readonly CodeEvidenceProvenance[];
+  readonly sources: readonly CodeEvidenceSource[];
+  readonly truncated: {
+    readonly relationships: boolean;
+    readonly findings: boolean;
+    readonly evidence: boolean;
+  };
 }

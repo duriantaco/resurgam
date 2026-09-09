@@ -1,7 +1,7 @@
 """Fail-closed compatibility surface for the retired host Ghidra backend.
 
 Ghidra is now executed only by :class:`resurgam.tooling.ToolExecutor` in the
-reviewed, network-disabled ``ghidra-export-v1`` container profile.  These names
+reviewed, network-disabled ``ghidra-export-v2`` container profile.  These names
 remain temporarily importable so older callers receive a precise migration
 error instead of silently regaining host execution.
 """
