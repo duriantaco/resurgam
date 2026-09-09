@@ -1,0 +1,97 @@
+{
+  "attachment": {
+    "comparison_id": "entity_36376e20b108b32f60f38028067db4872bc005c28af539a4661b45bb34e5751e",
+    "counts": {
+      "cases": 4,
+      "matched": 3,
+      "mismatched": 1
+    },
+    "document": {
+      "bytes": 4293,
+      "sha256": "16d2fe369a6f21d102d362ec6989cf83840b03ca29a320813d118ce68da1e8d2",
+      "source_name": "owned-config-verification.json"
+    },
+    "projection_did_not_mutate_case": true,
+    "verification": {
+      "reports": [
+        {
+          "cases": 4,
+          "evidence_ids": [
+            "observation_1f1e94f90c32e83c58e0e2606fd0a23df3d6fa0e54a2addc561ccd9fba02aa9b"
+          ],
+          "examples": [
+            {
+              "case_id": "case-000000-44136fa355b3",
+              "differences": [
+                {
+                  "after": {
+                    "error": "timeout is required"
+                  },
+                  "before": {
+                    "timeout": 30
+                  },
+                  "dimension": "structured_output"
+                },
+                {
+                  "after": {
+                    "ambiguous": false,
+                    "exit_code": 2,
+                    "kind": "exit",
+                    "oom_killed": false,
+                    "signal": null,
+                    "signal_name": null,
+                    "timed_out": false
+                  },
+                  "before": {
+                    "ambiguous": false,
+                    "exit_code": 0,
+                    "kind": "exit",
+                    "oom_killed": false,
+                    "signal": null,
+                    "signal_name": null,
+                    "timed_out": false
+                  },
+                  "dimension": "termination"
+                }
+              ],
+              "input": {}
+            }
+          ],
+          "examples_truncated": false,
+          "id": "entity_35426305fbc76654cbb12674134b23e58d216c7a7cb41aeb20f25e2d26e0890e",
+          "imported_at": "2026-09-09T09:11:08Z",
+          "matched": 3,
+          "mismatched": 1,
+          "policy": {
+            "compare_exit": true,
+            "compare_filesystem": true,
+            "compare_stderr": true,
+            "compare_stdout": true,
+            "require_raw_stdout_when_json": false,
+            "structured_json": true
+          },
+          "sha256": "16d2fe369a6f21d102d362ec6989cf83840b03ca29a320813d118ce68da1e8d2"
+        }
+      ],
+      "status": "differences-reported",
+      "total_reports": 1,
+      "truncated": false
+    }
+  },
+  "cases": 4,
+  "cases_sha256": "22bc3681c953e5c29c9e08449947d2f04a2d04b3e2374a25b410866adf105248",
+  "clone_sha256": "3379a0f61a5324c20eba535531f47a00d4a82208eab2e5b0e857a50f9a5ff776",
+  "expected_mismatch_inputs": [
+    {}
+  ],
+  "fixture": "owned_config",
+  "matched": 3,
+  "mismatched": 1,
+  "observed_mismatch_inputs": [
+    {}
+  ],
+  "original_sha256": "0ea5b6a3c58325646402e463dc1604469ad0f35a9b6e17cbc9c96f08a735aae5",
+  "runner": "local; fixed repository-owned fixtures only",
+  "runtime_seconds": 0.331511,
+  "scope": "Four provided examples; no generated cases or branch coverage."
+}

@@ -1,0 +1,976 @@
+{
+  "baseline": {
+    "analysis_id": "entity_62a349b9e5f1023a373efc419fa55efe614fe9953596334d00a0c2e3dba0a1fe",
+    "artifact_id": "entity_5985cb2afe55b5c1cddc42e741f90b73f62ee98b5e7cc522fe2e5c0b48c6b050",
+    "evidence_ids": [
+      "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+    ],
+    "label": "artifact 7bb2708e112d",
+    "observed_at": "2026-09-09T09:11:07Z",
+    "result_sha256": "e58d8c51127666be11e090d31de6ce12b903fed821732606472d68a67135551a",
+    "sha256": "7bb2708e112d8fdd7829cd4243970f0c223274051cb35ee80c03301ee29a3df0"
+  },
+  "candidate": {
+    "analysis_id": "entity_03218d4e03d29394061793ba983434c51c0fdb425e8516f3e266ffd4d056ba23",
+    "artifact_id": "entity_39038249bda3cc3a72d8138b601e98e01f865abe8b362d2fcc984bea2957a145",
+    "evidence_ids": [
+      "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17"
+    ],
+    "label": "artifact d909fcccc110",
+    "observed_at": "2026-09-09T09:11:07Z",
+    "result_sha256": "93dbffae7cb8641fdeeb4ec0d838261990138b7f8428de035b67e11d73f67219",
+    "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+  },
+  "change_counts": {
+    "observed": 23,
+    "retained": 23,
+    "retained_serialized_bytes": 19312
+  },
+  "changes": [
+    {
+      "after": 73517,
+      "before": 76395,
+      "dimension": "artifact envelope",
+      "evidence_ids": [
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_a1e8376587aab1bb2c082413b5c597edf811f244e7590269d226cb4244e750df",
+      "kind": "modified",
+      "subject": {
+        "key": "size",
+        "kind": "artifact-property",
+        "label": "Artifact size"
+      }
+    },
+    {
+      "after": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+      "before": "7bb2708e112d8fdd7829cd4243970f0c223274051cb35ee80c03301ee29a3df0",
+      "dimension": "artifact identity",
+      "evidence_ids": [
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_feb4349a51916233b7165676d795e81625e88acf2f0317dc002318188768a60b",
+      "kind": "modified",
+      "subject": {
+        "key": "sha256",
+        "kind": "artifact-property",
+        "label": "Artifact content SHA-256"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "2e853261e3974e2786cee3ffeb850bd30c5db718eebbf41b3af13b34e83e22a5",
+        "size": 108
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "8e6bd229c4c827db170dd0c1dd7a89fd88182450aa1287c41e09b949e799de19",
+        "size": 108
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_778c486f5a34e6c1830f35ce2ab787a0cfb285d2bfafc803512f0b9ef079349b",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/__version__.py",
+        "kind": "shipped-file",
+        "label": "httpx/__version__.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "aff660b388c8a5c3c92ea2b975b6d26b2aa8fe254c2856b164277ea0e1f12c4b",
+        "size": 11743
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "b78b3b51cec5a102f2c4b1164a48d859897f1a40c26cc53f591c8ea9b673d751",
+        "size": 13078
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_c54a9865590554e3992f692c458996042ec2cbf01a8b7f1df675e5527006f166",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_api.py",
+        "kind": "shipped-file",
+        "label": "httpx/_api.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "c43f941baefe58c91e96d00039e1868fe719d91453026d7db1647194563bff8d",
+        "size": 65714
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "c4abf7e3485c2df38f0a78a57b1121da0360e41ac442a212eff3b4641f67c56c",
+        "size": 68032
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_44ca0a22ad52c31dc7f099a80d54f8864680e288ffdc89f57d6046410017dda6",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_client.py",
+        "kind": "shipped-file",
+        "label": "httpx/_client.py"
+      }
+    },
+    {
+      "after": null,
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "af7d1589aa2a45ead317ce08bf38c0ee4d4be35e385160cb122285616e85e94d",
+        "size": 2258
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_9320706406680e8aa05be05d39a40346d424294675d74fff433300b9d5255f29",
+      "kind": "removed",
+      "subject": {
+        "key": "archive-path:httpx/_compat.py",
+        "kind": "shipped-file",
+        "label": "httpx/_compat.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "a4fa7653ec2271f70ab05f8a6111352d876dddee84446788a1767c1a3a372d67",
+        "size": 8547
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "0496434a9de7460ed71cf86f3f6bf3ecafc0f67e2d79fa904b817e52614bc970",
+        "size": 12259
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_9be3028f6c10ba87b724410c3b2efdb2f3ae834f10beec0c043fdd7e61ff459a",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_config.py",
+        "kind": "shipped-file",
+        "label": "httpx/_config.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "2c61b3ac94d1dcebcde0c6f519554d2d7917247fbaa0a97002db4ef69e70ff28",
+        "size": 8161
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "d14b15547e89c1c40bb7b4936d9cd2d063e1ff5dd04b12933afdfd41a13bcdc9",
+        "size": 8073
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_a03b4f6224fb37fb3331dc48fe4420a63c0265c342153643db3477de9e6a4b0c",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_content.py",
+        "kind": "shipped-file",
+        "label": "httpx/_content.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "a74757f08d0d1077b1b37506a784ac66eb62321b17aeb5a5ebe1a7a956f488a3",
+        "size": 12041
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "99e5065ad9cea0e0c94400061d3b3d55d3217b73699498380f6a8024b8fc77d7",
+        "size": 11444
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_feaf22d2ada6ec4c377c95de8334ceb2464fc9b59ce93fbddcc2394948e25604",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_decoders.py",
+        "kind": "shipped-file",
+        "label": "httpx/_decoders.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "0a0f4631a6e24d3fecc1a0df5202118ad4b0c4b44c4b05033a6ecb7521aa940e",
+        "size": 15626
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "2dc457b46821893bb1ef28f4a465d05f1ecf35faf710713755cc4170263845c1",
+        "size": 15635
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_00dfce6164344e8d5af5ee877c733db352f4267d26d29ee09353d0f9a5df8c25",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_main.py",
+        "kind": "shipped-file",
+        "label": "httpx/_main.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "e3ffc6bb2bf580bc6e6428708a6f247d036220e709f5a72b785392babbd97e6b",
+        "size": 44700
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "ca3555466cb45578499e059bc59f0f9e7d89a70afedb6672fc93da91fc91a965",
+        "size": 42372
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_e991156903443ad1218ce65fa2bd1f8de8b4fa3ab4b14e5b05c136c2c86bc4a4",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_models.py",
+        "kind": "shipped-file",
+        "label": "httpx/_models.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "28e1c465997aa28860f663da2b2caedf8e6aab5ac92e0df94d41b7600cd70776",
+        "size": 9843
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "0a44bc707e4d6aed58aef8b30d209185d2b5ddf96d315dbe1a7bccde6b06473c",
+        "size": 8885
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_1e2d388bd41f606d9c95662cd49f5657a5e926b2e6780c891d89a8bea188ef9b",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_multipart.py",
+        "kind": "shipped-file",
+        "label": "httpx/_multipart.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "1d17e20d830fb78c101f6805807660e1cfa2dec6e5a3a6cbe464ea7044fec73f",
+        "size": 5501
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "479d7103bbec66f3dbe1fda0f251af602a36be191c065d0b2bf49bc33c50d3f9",
+        "size": 5234
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_99b22daa5521234673b9cf97cb087d4d94586ae35bf7d217fd214f8290dd1ba1",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_transports/asgi.py",
+        "kind": "shipped-file",
+        "label": "httpx/_transports/asgi.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "03379a454c95c0271c4f2c8d25ec437f49f57457f3cf2769748420bf0ecf2e79",
+        "size": 13983
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "331abc67bb9350e498c7981749ac7c81ec5e398174d3444072aa6595b50c7406",
+        "size": 13395
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_a5c817c3a3c4d4e9b2eabb4d25b5c3d4f58446feb586c26965447b874da6ea1c",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_transports/default.py",
+        "kind": "shipped-file",
+        "label": "httpx/_transports/default.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "272878d4642aec039ebfc20e58a0c083bcc26ef1c07ee7e65b983f3e24ed12b6",
+        "size": 2965
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "f463503d0bbcb89c1725db6196432a5210c3483a540f32ee17597068366114ad",
+        "size": 3451
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_e812727d1f13f1f222dd8c8e33d05f0c5e1e22b8401baf578c196b463bdb7038",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_types.py",
+        "kind": "shipped-file",
+        "label": "httpx/_types.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "640987e3b38d7e4c6bae3f8f3d88467a21e36fa0232824be00d58837838bfca6",
+        "size": 18546
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "6a2606ea52f7db7bf0e620bf3a8394b543577351bac11b67f5e05cfc6d8e7077",
+        "size": 17918
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_07168953c3fbec2e668dd75f060cbcb6ed24ff02703b7f8581a2ae0c1991fc61",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_urlparse.py",
+        "kind": "shipped-file",
+        "label": "httpx/_urlparse.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "757f7d551d4348e1e9828f40abb3f360ee0529dc6a2a3c32369f20adff1d1cdd",
+        "size": 21550
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "2606242b822e0b73ef88b63e0e7c9a9bf9fe3318d3e60fdd2626d4496b6dfca7",
+        "size": 21808
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_f7e1a9d7b36ccfbca78570f325082a9b93f65676768c3cc02e313375183c5d41",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_urls.py",
+        "kind": "shipped-file",
+        "label": "httpx/_urls.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "fd355ea802afc4990a1ddcfb74579be2cd0b66a41781e1645d281f88704aff5a",
+        "size": 8285
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "941c9094adfaa665d325aed6c655847c1e3cb5c29bf5fc48f3110ee1aca2d493",
+        "size": 13858
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_a9101e5777fb8e47c3a02c2b5976c89db3003ebbab0b32583f334c5f810e1759",
+      "kind": "modified",
+      "subject": {
+        "key": "archive-path:httpx/_utils.py",
+        "kind": "shipped-file",
+        "label": "httpx/_utils.py"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "febb9b0f8f3e80d57c8199c304f35c4336e8581d1d18d7983c92766b82793b25",
+        "size": 7052
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "bedfeac6f45f36561339e699d291d4762991a2ade91d84027c7791d9922c3101",
+        "size": 7103
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_8397f0b5625cad5a6e46ac69989bac67ac6b5e797f5e973990f464451a42e309",
+      "kind": "modified",
+      "subject": {
+        "key": "wheel-dist-info:\"httpx\":METADATA",
+        "kind": "shipped-file",
+        "label": "httpx-<version>.dist-info/METADATA"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "0ecebd0f1f2f26e90b04b235c20c996fe53f9fbf24cf0a84c8cd2e668d3b0ec5",
+        "size": 2223
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "46081285f174faffa58c68e157aad23c89c2e63181e1dfe91da9a818f7dac40f",
+        "size": 2298
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_2034e70ed8dd41e7e8079358546552bba6c75fb6a766ca777215aa28eeaef09a",
+      "kind": "modified",
+      "subject": {
+        "key": "wheel-dist-info:\"httpx\":RECORD",
+        "kind": "shipped-file",
+        "label": "httpx-<version>.dist-info/RECORD"
+      }
+    },
+    {
+      "after": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "0b615483066088b6f39d1fa4d1bff9937022ff568048e5c3b2cde5cc252c52e8",
+        "size": 87
+      },
+      "before": {
+        "architecture": null,
+        "format": "text",
+        "media_type": "text/plain",
+        "sha256": "d7215d7625cc9af60aed0613aad44db57eba589d0ccfc3d8122114a0e514c516",
+        "size": 87
+      },
+      "dimension": "shipped file content",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_4eace158bcd8a83bab2394e8f25f706a6bc6e18c75059a9bc7554690485b0a53",
+      "kind": "modified",
+      "subject": {
+        "key": "wheel-dist-info:\"httpx\":WHEEL",
+        "kind": "shipped-file",
+        "label": "httpx-<version>.dist-info/WHEEL"
+      }
+    },
+    {
+      "after": {
+        "canonical_name": "httpx",
+        "ecosystem": "PyPI",
+        "manifest_path": "<distribution>.dist-info/METADATA",
+        "private": null,
+        "purl": "pkg:pypi/httpx",
+        "raw_name": "httpx",
+        "requires_runtime": ">=3.8",
+        "version": "0.28.1"
+      },
+      "before": {
+        "canonical_name": "httpx",
+        "ecosystem": "PyPI",
+        "manifest_path": "<distribution>.dist-info/METADATA",
+        "private": null,
+        "purl": "pkg:pypi/httpx",
+        "raw_name": "httpx",
+        "requires_runtime": ">=3.8",
+        "version": "0.27.2"
+      },
+      "dimension": "declared packages",
+      "evidence_ids": [
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_1ed58db1a0e27a48bbace4cf9bf06a3ba3ae6bc98696429229d430d483daf5dd",
+      "kind": "modified",
+      "subject": {
+        "key": "<distribution>.dist-info/METADATA|pkg:pypi/httpx",
+        "kind": "package",
+        "label": "httpx"
+      }
+    },
+    {
+      "after": null,
+      "before": {
+        "canonical_name": "sniffio",
+        "conditional": false,
+        "declaration": "sniffio",
+        "declaration_sha256": "2fec9baed119969292cf56bb1944072f0a857abcfa0dbd8ffb5ca008a750e17a",
+        "direct": true,
+        "ecosystem": "PyPI",
+        "manifest_path": "<distribution>.dist-info/METADATA",
+        "marker": null,
+        "mentions_extra": false,
+        "optional": false,
+        "purl": "pkg:pypi/sniffio",
+        "raw_name": "sniffio",
+        "resolved_version": null,
+        "scope": "runtime",
+        "sensitive_values_redacted": false,
+        "source_field": "Requires-Dist"
+      },
+      "dimension": "dependency declarations",
+      "evidence_ids": [
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "id": "change_911b0657555d38f4883767859d79d65f0af524a77836046a83b6f16cb4998fc2",
+      "kind": "removed",
+      "subject": {
+        "key": "<distribution>.dist-info/METADATA|pkg:pypi/sniffio|\"runtime\":\"Requires-Dist\"",
+        "kind": "dependency-declaration",
+        "label": "sniffio"
+      }
+    }
+  ],
+  "created_at": "2026-09-09T09:11:08Z",
+  "dimensions": [
+    {
+      "change_status": "changed",
+      "counts": {
+        "added": 0,
+        "modified": 2,
+        "removed": 0
+      },
+      "coverage_status": "complete",
+      "evidence_ids": [
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "gaps": [],
+      "id": "artifact",
+      "label": "Artifact identity and envelope",
+      "methodology": {
+        "baseline": null,
+        "candidate": null,
+        "status": "direct"
+      }
+    },
+    {
+      "change_status": "changed",
+      "counts": {
+        "added": 0,
+        "modified": 18,
+        "removed": 1
+      },
+      "coverage_status": "complete",
+      "evidence_ids": [
+        "observation_1ae15a18de0b0396ee75c0e3d6e3417cf09c54c401e239d1de3beb2bec6b1a30",
+        "observation_6e78ddf841f91e87280672368fc07e283995e8367ca8056530e06cc3a6877b9d",
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "gaps": [],
+      "id": "shipped-files",
+      "label": "Shipped archive members",
+      "methodology": {
+        "baseline": {
+          "analyzers": [
+            {
+              "limits_sha256": "66490bc0a5105639fcc1df0e5119ff8f75a1d58230b8da28a4f5dac0da315142",
+              "name": "archive.structure",
+              "tool_sha256": null,
+              "version": "1"
+            }
+          ],
+          "sha256": "1aa582b606b6de6f2fdd45c4ad6989b2c7278b3e15ffd9f33d09be83459cb086"
+        },
+        "candidate": {
+          "analyzers": [
+            {
+              "limits_sha256": "66490bc0a5105639fcc1df0e5119ff8f75a1d58230b8da28a4f5dac0da315142",
+              "name": "archive.structure",
+              "tool_sha256": null,
+              "version": "1"
+            }
+          ],
+          "sha256": "1aa582b606b6de6f2fdd45c4ad6989b2c7278b3e15ffd9f33d09be83459cb086"
+        },
+        "status": "comparable"
+      }
+    },
+    {
+      "change_status": "changed",
+      "counts": {
+        "added": 0,
+        "modified": 1,
+        "removed": 1
+      },
+      "coverage_status": "complete",
+      "evidence_ids": [
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "gaps": [],
+      "id": "composition",
+      "label": "Declared composition",
+      "methodology": {
+        "baseline": {
+          "analyzers": [
+            {
+              "limits_sha256": "fe666cd27c65bf9f03dd85094171d22745493e8fdfc7d64022fc391b508d3f67",
+              "name": "resurgam.ecosystem-manifest",
+              "tool_sha256": "a2ad1f659a39986be308ea50daaa48740a13c53f29856a31717361be9a82fd1c",
+              "version": "1"
+            }
+          ],
+          "sha256": "24c836895bfb1f20e3c920086920b4e33e4b7711b8f02a756ec81039d9854832"
+        },
+        "candidate": {
+          "analyzers": [
+            {
+              "limits_sha256": "fe666cd27c65bf9f03dd85094171d22745493e8fdfc7d64022fc391b508d3f67",
+              "name": "resurgam.ecosystem-manifest",
+              "tool_sha256": "a2ad1f659a39986be308ea50daaa48740a13c53f29856a31717361be9a82fd1c",
+              "version": "1"
+            }
+          ],
+          "sha256": "24c836895bfb1f20e3c920086920b4e33e4b7711b8f02a756ec81039d9854832"
+        },
+        "status": "comparable"
+      }
+    },
+    {
+      "change_status": "no-observed-change",
+      "counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "coverage_status": "partial",
+      "evidence_ids": [
+        "observation_9ea1f15ea381fd439604927bf15ef5524475c28febde7988d580172227d1cd17",
+        "observation_c203bd5d3eae3f51a3ae283aa849ea5e0caf0c823a63af90ff7038b76c2c70ca"
+      ],
+      "gaps": [
+        "Baseline coverage was incomplete; uncertain candidate-only facts were not classified as additions.",
+        "Baseline static inventory did not establish symbol extraction capability.",
+        "Candidate coverage was incomplete; uncertain baseline-only facts were not classified as removals.",
+        "Candidate static inventory did not establish symbol extraction capability."
+      ],
+      "id": "static",
+      "label": "Static binary inventory",
+      "methodology": {
+        "baseline": {
+          "analyzers": [
+            {
+              "limits_sha256": "153efe02281445ed7e3c48ea83f6e05303f26563d5608007f8760f5aaf77eb02",
+              "name": "resurgam.static",
+              "tool_sha256": "5590cd17c11bb0e83692b6c10429fcf82cc85803815152c9afb6b7f5b1c4d384",
+              "version": "1"
+            }
+          ],
+          "sha256": "715422ed6c5745d5c15d301915a9318408d2b606b13c69a715ba3ae0f41814f9"
+        },
+        "candidate": {
+          "analyzers": [
+            {
+              "limits_sha256": "153efe02281445ed7e3c48ea83f6e05303f26563d5608007f8760f5aaf77eb02",
+              "name": "resurgam.static",
+              "tool_sha256": "5590cd17c11bb0e83692b6c10429fcf82cc85803815152c9afb6b7f5b1c4d384",
+              "version": "1"
+            }
+          ],
+          "sha256": "715422ed6c5745d5c15d301915a9318408d2b606b13c69a715ba3ae0f41814f9"
+        },
+        "status": "comparable"
+      }
+    },
+    {
+      "change_status": "not-compared",
+      "counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "coverage_status": "not-applicable",
+      "evidence_ids": [],
+      "gaps": [
+        "artifact format is outside the container metadata route"
+      ],
+      "id": "container",
+      "label": "Container metadata",
+      "methodology": {
+        "baseline": null,
+        "candidate": null,
+        "status": "not-applicable"
+      }
+    },
+    {
+      "change_status": "not-compared",
+      "counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "coverage_status": "not-applicable",
+      "evidence_ids": [],
+      "gaps": [
+        "artifact format is outside the mobile metadata route"
+      ],
+      "id": "mobile",
+      "label": "Mobile metadata",
+      "methodology": {
+        "baseline": null,
+        "candidate": null,
+        "status": "not-applicable"
+      }
+    },
+    {
+      "change_status": "not-compared",
+      "counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "coverage_status": "unavailable",
+      "evidence_ids": [],
+      "gaps": [
+        "No exact component/version-to-advisory applicability decision was run."
+      ],
+      "id": "vulnerability-applicability",
+      "label": "Vulnerability applicability",
+      "methodology": {
+        "baseline": null,
+        "candidate": null,
+        "status": "not-run"
+      }
+    },
+    {
+      "change_status": "not-compared",
+      "counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "coverage_status": "unavailable",
+      "evidence_ids": [],
+      "gaps": [
+        "No call, import, or data-flow result established that a changed component or function is reachable."
+      ],
+      "id": "reachability",
+      "label": "Code reachability",
+      "methodology": {
+        "baseline": null,
+        "candidate": null,
+        "status": "not-run"
+      }
+    },
+    {
+      "change_status": "not-compared",
+      "counts": {
+        "added": 0,
+        "modified": 0,
+        "removed": 0
+      },
+      "coverage_status": "unavailable",
+      "evidence_ids": [],
+      "gaps": [
+        "No baseline-versus-candidate execution corpus was run."
+      ],
+      "id": "behavior",
+      "label": "Runtime behavior",
+      "methodology": {
+        "baseline": null,
+        "candidate": null,
+        "status": "not-run"
+      }
+    }
+  ],
+  "disposition": {
+    "caveat": "The free-text question is review context only and was not automatically adjudicated. This comparison does not establish safety, behavioral equivalence, vulnerability applicability, reachability, exploitability, or runtime behavior.",
+    "status": "observed-field-delta",
+    "summary": "23 scoped field deltas were observed across the compared evidence."
+  },
+  "next_steps": [
+    {
+      "capability": "vulnerability.applicability",
+      "command": "Not available in this release.",
+      "reason": "Match an exact component version and affected range before treating a published advisory as applicable."
+    },
+    {
+      "capability": "code.reachability",
+      "command": "Not available in this release.",
+      "reason": "Establish whether a relevant component, symbol, or path can be reached before making an exploitability claim."
+    },
+    {
+      "capability": "behavior.differential",
+      "command": "Not available for these artifacts.",
+      "reason": "These artifact records do not establish two directly runnable targets. Supply an owned entry point or target-specific harness before running a behavior differential."
+    }
+  ],
+  "question": "Which declared dependencies and shipped files changed?",
+  "question_status": "context-only",
+  "report_sha256": "616aac0854b8e57ecfb9d521fa23c17a9d8fe1adedece32a78da718f53936f4b",
+  "schema_version": "resurgam.artifact-comparison.v2",
+  "status": "partial",
+  "truncated": {
+    "changes": false
+  },
+  "verification": null
+}

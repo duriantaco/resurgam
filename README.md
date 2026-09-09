@@ -70,8 +70,8 @@ The alpha already implements content-addressed artifact ingestion, bounded
 archive decomposition, typed analyser routing, package-manifest analysis,
 container and mobile metadata, native inventory, optional isolated Ghidra,
 DNS/HTTPS-root/Certificate-Transparency and vulnerability/release collection,
-CycloneDX case-graph interchange, a case knowledge graph, a read-only React
-workbench, exact artifact comparison, and standalone bounded behavioural
+CycloneDX case-graph interchange, a case knowledge graph, a case-read-only
+React workbench, exact artifact comparison, and standalone bounded behavioural
 reconstruction. It can now recover canonical public-looking
 URL/domain candidates from supported native-string graphs and iOS ATS
 declarations, turn them into a digest-bound DNS or HTTPS-root plan, reject
@@ -87,6 +87,9 @@ model-selected steps are not yet one automatic workflow. The older `agent`
 command remains a single network-free DNS graph reviewer. Source packages are
 currently mapped at the manifest/dependency layer rather than as Python or
 TypeScript symbol/call graphs. No LLM or agent-framework download is required.
+An optional no-tool assistant can explain the active review page or exact
+Ghidra function from bounded, cited case projections; it is not an autonomous
+investigation agent and its output is never case evidence.
 
 ## What can I give it?
 
@@ -103,7 +106,7 @@ TypeScript symbol/call graphs. No LLM or agent-framework download is required.
 | Supplied or case-exported SBOM | CycloneDX 1.4/1.5/1.6 JSON for import, or an existing case package graph for export | Import records Package URL identities and dependency edges as supplied assertions with nothing-verified coverage. Export emits deterministic CycloneDX 1.6 with case entity IDs, linked observation IDs/modes/source URIs in namespaced properties, and coverage annotations; it does not reinterpret collection mode as an analysis technique or confidence score. This is interchange for recorded package claims, not automatic installed-file discovery, hash verification, VEX, or CVE applicability |
 | Public GitHub project | `OWNER/REPOSITORY` | The first bounded page of public release and release-asset metadata. No commit history, source analysis, issue search, or release-to-byte provenance |
 | Published vulnerability or package advisory lead | CVE/GHSA identifier, canonical package PURL, or exact package-version PURL | The attributed OSV record, a versionless package lead, or an exact OSV version match for npm, PyPI, Cargo, Go, Maven, RubyGems, and NuGet. Versionless relationships remain potential; exact matches remain candidate findings because artifact presence, reachability, and exploitability are separate questions |
-| Native executable or library | Supplied ELF, PE, or Mach-O bytes | Generic header/strings inventory; isolated ELF imports/exports/symbols; optional Ghidra functions, calls, CFG, decompilation, and p-code for supported native formats. Exact, non-truncated canonical public-looking URL/domain strings can be planned as DNS/HTTPS-root pivots without claiming the program used them or proving the name is publicly delegated |
+| Native executable or library | Supplied ELF, PE, or Mach-O bytes | Generic header/strings inventory; isolated ELF imports/exports/symbols; optional Ghidra functions, disassembly, calls, CFG, decompilation, and p-code for supported native formats. The read-only Code evidence workspace joins an exact function to linked case findings, observation evidence, graph context, and provenance. Exact, non-truncated canonical public-looking URL/domain strings can be planned as DNS/HTTPS-root pivots without claiming the program used them or proving the name is publicly delegated |
 | Android application | Supplied APK or AAB | Bounded archive/member evidence; opaque manifest documents; AAB module layout; DEX and native-library paths, hashes and content-magic classification; and signing-material/signing-block presence. It does not decode Android permissions/components/resources, decompile DEX, or validate signatures |
 | iOS application | Supplied IPA | Bounded `Info.plist` application and extension metadata, URL schemes, ATS declarations, frameworks, native members, signing-material presence, and limited main Mach-O encryption evidence. ATS exception domains that pass the public-looking filter can become reviewable infrastructure leads. It does not decode entitlements/provisioning profiles, validate signing, decompile Swift/Objective-C, or observe runtime behaviour |
 | Container image archive | Supplied Docker-save or OCI image-layout TAR | Bounded layout, image references/digests, platform and created metadata, declared entrypoint/command with recognised secret-shaped values redacted, environment **key names**, workdir/user/ports/volumes, and layer descriptors/lineage. It does not project a root filesystem, process whiteouts, inventory installed packages, verify layer contents, run the image, or derive an installed-package SBOM |
@@ -576,7 +579,97 @@ resurgam artifact analyse "$DIGEST" \
 The Ghidra image uses the checksum-pinned official 12.1.2 release and JDK 21.
 Ghidra's main repository is Apache-2.0; its distribution also contains
 third-party and separately licensed components, whose notices are preserved in
-the image.
+the image. Each successful run preserves both the bounded semantic evidence and
+a digest-bound native `program.gzf` packed by Ghidra itself.
+
+To inspect the program and the complete Resurgam case in the same native UI,
+install the matching Ghidra 12.1.2 desktop release and build the packaged
+extension:
+
+```bash
+resurgam ghidra extension \
+  --ghidra-home /path/to/ghidra_12.1.2_PUBLIC \
+  --output ./dist
+```
+
+Install the resulting ZIP with Ghidra's **File -> Install Extensions**, restart
+Ghidra, and enable **Resurgam Results Plugin** once under **File -> Configure**
+in CodeBrowser. This is Ghidra's normal extension workflow; the provider is
+native Java/Swing and does not render HTML.
+
+Optionally configure contextual explanation once. The prompt is read without
+echo and the key is stored by the operating-system keyring backend; it is not
+written to the workspace, dashboard, Ghidra project, or launch environment:
+
+```bash
+resurgam ai configure --provider openai
+resurgam ai status
+```
+
+Then prepare and open the packed program through Ghidra's own Project Manager
+and CodeBrowser:
+
+```bash
+resurgam ghidra open \
+  --case native-review \
+  --analysis ANALYSIS_ID \
+  --ghidra-home /path/to/ghidra_12.1.2_PUBLIC
+```
+
+If the case contains only one Ghidra analysis, `--analysis` is optional. The
+first invocation verifies the immutable case publication, imports the `.gzf`
+without re-running analysis into a separate mutable project, and launches
+Ghidra. Later invocations reuse only a project whose handoff record still
+matches the case evidence. Use `--prepare-only` to import without launching.
+The command also writes a bounded, digest-bound case snapshot beside that
+project. The native **Resurgam Results** provider shows its findings, entities,
+relationships, evidence, subjects, claims, coverage, and provenance links in
+filterable docked tables. Selecting a row shows the canonical record;
+double-clicking an address-linked row moves CodeBrowser to the corresponding
+program address. Its **Ask** tab follows the active CodeBrowser function and
+uses the same exact, verified function publication plus linked Resurgam
+findings and evidence. It starts an authenticated, process-bound loopback
+helper, but contacts the configured model provider only after **Ask** is
+pressed. Switching to a different artifact tears that helper down and refuses
+to attach the case context.
+
+For the normal review loop, start `resurgam dashboard --case CASE` and open
+**Code evidence**. It presents verified Ghidra decompilation, instruction
+listing, CFG records, and p-code beside Resurgam's linked findings, evidence,
+graph relationships, and digest provenance. It is deliberately a bounded,
+read-only triage surface—not a Ghidra clone or code editor. The native command
+above remains the handoff for renaming, retyping, patching, debugging, richer
+graph interaction, and other deep reverse-engineering work.
+
+End-to-end real-case command sequence:
+
+```bash
+# One-time local images (Docker must be running).
+resurgam sandbox build
+resurgam sandbox ghidra-build
+
+# Analyse a file directly; it is ingested into the case first.
+resurgam case create native-review
+resurgam artifact analyse ./suspect.bin \
+  --case native-review \
+  --tool-image resurgam-sandbox:0.1.0 \
+  --ghidra \
+  --ghidra-image resurgam-ghidra:12.1.2
+
+# Launch the local workbench and choose Code evidence.
+resurgam dashboard --case native-review
+
+# Optional: open the same verified program for native deep analysis.
+resurgam ghidra open \
+  --case native-review \
+  --ghidra-home /path/to/ghidra_12.1.2_PUBLIC
+```
+
+The Code evidence workspace itself does not require a desktop Ghidra install;
+the isolated analysis image supplies its data. Install desktop Ghidra only for
+the optional `resurgam ghidra open` deep-analysis handoff. If the publication
+predates the disassembly contract, rerun `artifact analyse --ghidra` so its
+immutable analysis result contains the indexed `disassembly/` documents.
 
 ## Behavioural reconstruction
 
@@ -626,20 +719,32 @@ across those snapshots. Claims record what a particular capture established;
 they are not silently overwritten by a newer value. Coverage records what was
 actually attempted. **No coverage record means “not recorded,” not “absent.”**
 
-The packaged React dashboard is a read-only, loopback-only view of one local
-case:
+The packaged React dashboard is a loopback-only review workbench over one
+local case. Case records remain read-only; the only non-GET route sends a
+bounded assistant request when the analyst explicitly asks a question:
 
 ```bash
 resurgam dashboard --case CASE
 ```
 
-It shows overview, graph, investigation posture, artifacts, recovered infrastructure,
-ecosystem/container/mobile summaries, analyses, findings, evidence, and
-native/Ghidra documents when present. In the Graph view, select a map node or
-node-list row to open its subject dossier:
-stable identity, latest observed facts, values that changed across captures,
-declared coverage and gaps, and linked evidence chronology. The dashboard does
-not decide whether changed values conflict. For recovered URLs, the local UI
+It opens with a plain-language software-review question, prioritised findings,
+and a concrete decision path: understand the claim, inspect exact code, then
+resolve remaining uncertainty. Navigation is phrased by analyst outcome—what
+needs attention, inspect code, what to do next, what changed, relationships,
+software, and evidence—instead of exposing case tables as the product model.
+It also includes recovered infrastructure, ecosystem/container/mobile
+summaries, a verified Code evidence workspace, and a native Ghidra handoff when
+present. In the Graph view, select a map node or node-list row to open its
+subject dossier: stable identity, latest observed facts, values that changed
+across captures, declared coverage and gaps, and linked evidence chronology.
+The dashboard does not decide whether changed values conflict. The
+always-visible **Ask Resurgam** panel first states what the active page can
+answer and lists the bounded sources available. It makes no provider request
+on page load. When asked, it sends only those server-resolved projections,
+returns plain-text explanation with mapped source IDs, supports follow-up
+questions, and cannot create, edit, confirm, reject, or resolve a finding. If
+no key is configured it shows the keyring setup commands above. For recovered
+URLs, the local UI
 projection strips user information, query strings, and fragments, but retains
 the path; paths can still contain sensitive identifiers. The case and its
 token-bound dashboard remain local and should be protected accordingly.
@@ -695,8 +800,9 @@ Resurgam does **not** currently provide:
   import/export is implemented;
 - malware detonation, exploit development, zero-day classification, or a
   disclosure service;
-- a multi-step investigation agent, general shell-enabled AI agent, installable
-  tool-plugin system, or multi-user hosted platform.
+- an autonomous multi-step or shell-enabled model agent, installable
+  tool-plugin system, or multi-user hosted platform. The optional contextual
+  assistant has no tools and cannot mutate a case.
 
 The implemented `public-surface` agent is deterministic, network-free, and
 limited to reviewing already collected DNS graph facts. It is a safe proposal

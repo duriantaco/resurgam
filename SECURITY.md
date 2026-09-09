@@ -64,25 +64,73 @@ initial report. A maintainer may request a synthetic reproducer instead.
   filesystem modes. They are not encrypted, multi-tenant, role-controlled,
   retention-managed, or backed by a tamper-evident event log. Graph exports are
   plaintext.
-- The dashboard is a read-only convenience view over one local case. Its
+- The dashboard is a local workbench over one selected case. Its
   server binds to loopback, grants a freshly generated process-bound bearer
   token through the URL fragment, and serves packaged local assets and
-  allowlisted `GET` APIs only. The browser consumes the fragment without
-  storing the token in cookies or web storage. This is not remote-user
+  allowlisted case projections. Authenticated workflow `POST` routes can upload
+  a bounded file, request fixed static analysis, inspect an archive, compare
+  two saved artifacts, import a supplied report for a selected file, save a
+  review note, or cancel a queued check. The separate assistant `POST` route
+  requests an explanation and cannot mutate case state.
+  The browser immediately removes the fragment and remembers the token in
+  tab-scoped `sessionStorage`, isolated by browser origin and selected case, so
+  refreshing the review keeps its authority. It does not store the token in
+  cookies, `localStorage`, query parameters, or history state. An explicit
+  invalid launch token clears the remembered token for that case. If browser
+  storage is blocked, a fresh launch works for the current page only. Browser
+  session restoration may retain session storage; the token still expires when
+  its server process ends. This is not remote-user
   authentication, TLS, tenant isolation, or protection from malicious software
   running as the same operating-system account. Do not put the dashboard behind
   a proxy, tunnel it, or change the bind address to expose it on a network.
+- Workflow mutations validate the launch token, selected case, host, and origin
+  before reading an upload or action body. Uploads accept bytes and a bounded
+  basename, not a host path or URL, with a 32 MiB artifact limit and a 4 MiB
+  report limit. Both share a reserved allowance of 128 submissions or 512 MiB
+  per case. One worker runs fixed artifact operations with no caller-selected
+  command, image, Ghidra option,
+  or network target. Uploaded programs are not executed. Existing host-parser
+  and Docker-tool boundaries still apply. Private atomic workflow files retain
+  bounded job and review history; a process lock admits only one dashboard
+  writer for the case. Cancellation applies only before a check starts;
+  unfinished work is marked interrupted after a process restart and is not
+  resumed automatically. Notes remain analyst decisions, separate from evidence
+  and findings; these files are not an append-only audit log.
+- Supplied CycloneDX component inventories and static capa reports are parsed
+  as untrusted JSON on the host. capa requires the selected artifact's SHA-256
+  in `meta.sample.sha256`; an associated CycloneDX root SHA-256 must also match
+  when present. A CycloneDX inventory without that digest is labelled as a user
+  association. These are supplied assertions, not verified component presence,
+  observed runtime behavior, or a safety verdict. Imports retain raw evidence
+  and provenance, enforce structural limits, and do not install or run scanners.
+  The existing case-wide `sbom import` remains available; `--artifact` explicitly
+  associates its document with a file.
+- Selected-file downloads filter component membership and evidence to that
+  artifact. Markdown reviews include its saved analyst notes; CycloneDX exports
+  preserve component provenance and coverage gaps. These authenticated,
+  read-only exports are plaintext and can contain sensitive names, descriptions,
+  and notes. Raw report bodies and capa rule source are not included.
 - Dashboard projections omit raw artifact bytes, private stored paths, raw
-  collector bodies, and arbitrary analyser files. For completed Ghidra runs,
-  semantic routes first verify the immutable publication manifest and then
-  expose only indexed, bounded functions, imports, strings, call edges,
-  decompilation, CFG blocks, and p-code. These projections can contain secrets
-  or proprietary logic. Displaying them in a browser does not make them public
-  or sanitized.
+  collector bodies, and arbitrary analyser files. The read-only Code evidence
+  workspace renders only allowlisted, bounded, manifest-verified Ghidra
+  decompilation, disassembly, CFG, and p-code projections selected through an
+  exact case analysis and indexed function identifier. It reports digest
+  provenance and gives an explicit native-desktop command; it cannot edit the
+  program or select filesystem paths. These semantic views can still contain
+  secrets or proprietary logic.
+- The contextual assistant does not contact a provider on page load. It accepts
+  only typed page, selected-artifact, and function identifiers, resolves bounded
+  context on the server, has no tools, renders structured answers as text, maps only predeclared
+  citation IDs, marks output as non-authoritative, and never writes model output
+  to the case. `resurgam ai configure` stores the provider key through the OS
+  keyring; the browser, workspace, and Ghidra environment never receive it.
+  Pressing **Ask** intentionally sends the sources listed in the panel to the
+  configured third party. Review their sensitivity and provider terms first.
+  Native Ghidra's assistant helper explicitly disables all workflow mutations.
 - The dashboard cannot start collectors, agents, scanners, reconstruction
-  targets, or Ghidra. Continue to use explicit CLI commands for mutations and
-  execution; the local workbench is not the future Phase 12 administration or
-  multi-user service boundary.
+  targets, or Ghidra. Those operations remain explicit CLI actions. The bounded
+  workflow routes do not make the local workbench the future Phase 12
+  administration or multi-user service boundary.
 - A content digest establishes artifact identity, not safety, provenance truth,
   ownership, licence permission, or authority to analyse.
 - `reconstruct --plan --case ... --artifact ...` is a read-only planning route,
@@ -118,10 +166,30 @@ initial report. A maintainer may request a synthetic reproducer instead.
   mounts a digest-verified copy read-only and never executes the ELF. Optional
   Ghidra analysis uses a separate fixed Docker profile with the input, adapter,
   request, and reviewed exporter mounted read-only. The Ghidra project and
-  output remain on bounded tmpfs and only validated JSON documents return to
-  the host.
-  Use a disposable VM or dedicated lab for hostile artifacts or malware; a
-  container is a hardening layer, not a malware-analysis guarantee.
+  semantic output remain on bounded tmpfs. One size-limited packed
+  `program.gzf` is written to an anonymous Docker-managed output volume so it
+  survives long enough to be retrieved from the stopped container. Resurgam
+  identifies that container by its run label and immutable container ID,
+  checks the copied archive against the adapter's size and SHA-256 record, and
+  then removes both the container and its anonymous volume. No writable host
+  path is mounted.
+  `resurgam ghidra open` is a separate, explicit host action. It verifies the
+  immutable case publication, requires the same Ghidra version, and imports the
+  `.gzf` without analysis into a mutable project before starting the official
+  desktop application. It also prepares a bounded complete-case snapshot for
+  the native Resurgam extension and passes its SHA-256 in the launch
+  environment. The Java/Swing provider accepts no caller path, resolves only
+  the fixed snapshot beside the active `.gpr`, and verifies both the launch
+  digest and active program artifact SHA-256 before parsing. Its **Ask** tab may
+  start a process-bound, token-authenticated loopback Python helper; that helper
+  reads the key from the OS keyring and is torn down on program change or
+  disposal. Opening the packed program makes installed Ghidra parse untrusted
+  analysis data on the host; use a disposable VM or dedicated lab for hostile
+  artifacts or malware. The mutable desktop project, snapshot, and sidecar are
+  convenience state—not case evidence—and must never be placed inside the
+  immutable analysis tree.
+  Neither the container nor the desktop handoff is a malware-analysis
+  guarantee.
 - ZIP/TAR decomposition never writes archive member paths to the filesystem.
   Recursive traversal shares depth, entry, expanded-byte, root-ratio, and time
   budgets across layers, reserves attempted member bytes even when parsing
@@ -155,8 +223,9 @@ initial report. A maintainer may request a synthetic reproducer instead.
 - The deterministic `public-surface` agent performs no network activity and
   reports informational DNS surface only. It does not establish ownership,
   vulnerability, or authorisation to scan.
-- Active collection, model-driven agents, and automatic zero-day
-  classification or disclosure are not implemented.
+- Active scanning, autonomous model-driven/tool-using agents, and automatic
+  zero-day classification or disclosure are not implemented. The optional
+  contextual assistant is explanatory only and has no tool or case-write path.
 
 The detailed security assumptions and known limitations are documented in
 [the threat model](docs/THREAT_MODEL.md). Public capability claims and operating

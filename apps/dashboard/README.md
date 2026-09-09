@@ -1,8 +1,8 @@
 # Resurgam dashboard
 
-The dashboard is a read-only React and TypeScript analyst workbench. It is served by the
-process started with `resurgam dashboard --case CASE`; it does not read SQLite, artifacts, or
-analysis directories directly.
+The dashboard is a case-read-only React and TypeScript analyst workbench. It is served by the
+process started with `resurgam dashboard --case CASE`; the browser does not read SQLite,
+artifacts, or analysis directories directly.
 
 ## Development
 
@@ -32,7 +32,8 @@ The Python launcher opens `/?case={slug}#token={token}`. The app accepts only a 
 base64url launch token, removes it from browser history immediately, and retains it in memory
 only. Every API request sends the token as a bearer credential to the same origin.
 
-The versioned, case-scoped API is GET-only:
+Case projections use versioned, case-scoped `GET` routes. There is one explicit `POST` route for
+optional, no-tool AI explanation; it does not mutate the case:
 
 | Route | Dashboard projection |
 | --- | --- |
@@ -45,12 +46,40 @@ The versioned, case-scoped API is GET-only:
 | `/api/v1/cases/{slug}/findings` | Assessed claims and evidence identifiers |
 | `/api/v1/cases/{slug}/observations` | Collection provenance |
 | `/api/v1/cases/{slug}/tool-runs` | Bounded execution receipts |
-| `/api/v1/cases/{slug}/analyses/{id}/ghidra/...` | Verified semantic functions, imports, strings, calls, decompilation, CFG, and p-code |
+| `/api/v1/cases/{slug}/analyses/{id}/ghidra/...` | Verified semantic functions, imports, strings, calls, decompilation, disassembly, CFG, p-code, and function-to-case context |
+| `/api/v1/cases/{slug}/assistant/status` | Keyring/provider readiness without credential material |
+| `/api/v1/cases/{slug}/assistant/context?view=...` | The labels and source IDs in the active bounded context; no provider call |
+| `POST /api/v1/cases/{slug}/assistant/chat` | One explicit question over a server-resolved page/function descriptor and bounded alternating history |
 
 List responses use opaque cursor pagination. Browser projections are allowlisted and exclude
-private filesystem paths, artifact bytes, raw tool streams, and arbitrary analysis files. Ghidra
-views resolve only case-bound analysis and indexed function identifiers after manifest validation;
-decompilation is capped and the structured documents are paged. Subject dossiers are bounded and
+private filesystem paths, artifact bytes, raw tool streams, and arbitrary analysis files. The
+browser never accepts, stores, or transmits the provider key. Configure it with
+`resurgam ai configure --provider openai`; the Python process retrieves it from the
+operating-system keyring only for a submitted question. Page loads do not contact the provider.
+Requests use a fixed HTTPS provider origin, no model tools, structured output, and `store: false`.
+Every answer is rendered as plain text, maps only predeclared source IDs, is marked non-authoritative,
+and is never written to findings or evidence. Case and analyser text is untrusted prompt data.
+
+The default **Review summary** states the software-review question, prioritises unresolved assessed
+findings, and presents the next decision path. Navigation uses analyst outcomes—what needs
+attention, inspect code, what to do next, what changed, relationships, software, and evidence.
+The always-visible **Ask Resurgam** rail describes what each page can answer before offering
+suggested or free-form follow-ups.
+
+The **Code evidence** workspace is a bounded, read-only review surface. It shows
+verified decompilation, instruction listing, CFG, and p-code while joining the
+selected function to Resurgam findings, observations, graph relationships, and
+digest provenance. It intentionally provides no renaming, retyping, patching,
+debugging, or arbitrary file access. Completed analyses may also show the
+`resurgam ghidra open` handoff to Ghidra's native desktop CodeBrowser. The
+installed native **Resurgam Results** provider displays the case's own findings,
+graph records, evidence, claims, and coverage there. Its native Swing **Ask** tab follows the
+active CodeBrowser function and launches the same assistant backend as a process-bound,
+authenticated loopback helper. The helper, results snapshot, and assistant context are bound to
+the exact artifact SHA-256 and analysis; the key remains in the OS keyring and is not passed to
+Ghidra. Ghidra APIs resolve only
+case-bound analysis and indexed function identifiers after manifest validation;
+decompilation is capped and structured documents are paged. Subject dossiers are bounded and
 redact non-display-safe entity properties; missing coverage is not represented as evidence of
 absence, and differing recorded values are not automatically treated as contradictions.
 
