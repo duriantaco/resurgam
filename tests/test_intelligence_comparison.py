@@ -7,6 +7,110 @@ from resurgam.intelligence.comparison import build_artifact_comparison
 
 
 class ArtifactComparisonTests(unittest.TestCase):
+    def test_wheel_entry_point_version_churn_is_not_a_change(self) -> None:
+        before = _analysis("1", "3", version="1", dependencies=())
+        after = _analysis("2", "4", version="2", dependencies=())
+        _add_wheel_entry_point(before, "urllib3-1.dist-info", "module:main")
+        _add_wheel_entry_point(after, "urllib3-2.dist-info", "module:main")
+        report = build_artifact_comparison(
+            baseline_artifact=_artifact("1", size=100),
+            candidate_artifact=_artifact("2", size=100),
+            baseline_analysis=before,
+            candidate_analysis=after,
+            question="Did the command entry point change?",
+            created_at="2026-09-09T00:00:00Z",
+        )
+        self.assertEqual(
+            [
+                change
+                for change in report["changes"]
+                if change["subject"]["kind"] == "package-entry-point"
+            ],
+            [],
+        )
+
+    def test_wheel_entry_point_target_change_remains_one_modification(self) -> None:
+        before = _analysis("1", "3", version="1", dependencies=())
+        after = _analysis("2", "4", version="2", dependencies=())
+        _add_wheel_entry_point(before, "urllib3-1.dist-info", "module:main")
+        _add_wheel_entry_point(after, "urllib3-2.dist-info", "module:new_main")
+        report = build_artifact_comparison(
+            baseline_artifact=_artifact("1", size=100),
+            candidate_artifact=_artifact("2", size=100),
+            baseline_analysis=before,
+            candidate_analysis=after,
+            question="Did the command entry point change?",
+            created_at="2026-09-09T00:00:00Z",
+        )
+        changes = [
+            change
+            for change in report["changes"]
+            if change["subject"]["kind"] == "package-entry-point"
+        ]
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]["kind"], "modified")
+        self.assertEqual(changes[0]["before"]["target"], "module:main")
+        self.assertEqual(changes[0]["after"]["target"], "module:new_main")
+
+    def test_wheel_entry_point_normalization_preserves_distribution_identity(
+        self,
+    ) -> None:
+        before = _analysis("1", "3", version="1", dependencies=())
+        after = _analysis("2", "4", version="2", dependencies=())
+        _add_wheel_entry_point(before, "first-1.dist-info", "module:main")
+        _add_wheel_entry_point(after, "second-2.dist-info", "module:main")
+        report = build_artifact_comparison(
+            baseline_artifact=_artifact("1", size=100),
+            candidate_artifact=_artifact("2", size=100),
+            baseline_analysis=before,
+            candidate_analysis=after,
+            question="Did the command entry point change?",
+            created_at="2026-09-09T00:00:00Z",
+        )
+        changes = [
+            change
+            for change in report["changes"]
+            if change["subject"]["kind"] == "package-entry-point"
+        ]
+        self.assertEqual({change["kind"] for change in changes}, {"added", "removed"})
+
+    def test_colliding_wheel_paths_remain_partial_without_removal_claims(self) -> None:
+        before = _analysis("1", "3", version="1", dependencies=())
+        after = _analysis("2", "4", version="2", dependencies=())
+        _add_wheel_entry_point(before, "urllib3-1.dist-info", "module:main")
+        _add_wheel_entry_point(before, "urllib3-2.dist-info", "module:new_main")
+        _add_wheel_entry_point(after, "urllib3-3.dist-info", "module:main")
+        for baseline, candidate in ((before, after), (after, before)):
+            with self.subTest(ambiguous_baseline=baseline is before):
+                report = build_artifact_comparison(
+                    baseline_artifact=_artifact(
+                        baseline["properties"]["artifact_sha256"][0], size=100
+                    ),
+                    candidate_artifact=_artifact(
+                        candidate["properties"]["artifact_sha256"][0], size=100
+                    ),
+                    baseline_analysis=baseline,
+                    candidate_analysis=candidate,
+                    question="Did the command entry point change?",
+                    created_at="2026-09-09T00:00:00Z",
+                )
+                composition = next(
+                    item for item in report["dimensions"] if item["id"] == "composition"
+                )
+                self.assertEqual(composition["coverage_status"], "partial")
+                self.assertTrue(
+                    any(
+                        "normalization was ambiguous" in gap
+                        for gap in composition["gaps"]
+                    )
+                )
+                self.assertFalse(
+                    any(
+                        change["subject"]["kind"] == "package-entry-point"
+                        for change in report["changes"]
+                    )
+                )
+
     def test_comparison_is_deterministic_bounded_and_explicit_about_gaps(self) -> None:
         baseline_artifact = _artifact("1", size=100)
         candidate_artifact = _artifact("2", size=120)
@@ -723,6 +827,28 @@ def _artifact(digit: str, *, size: int) -> dict[str, object]:
             "size": size,
         },
     }
+
+
+def _add_wheel_entry_point(analysis: dict, root: str, target: str) -> None:
+    ecosystem = analysis["properties"]["ecosystem"]
+    manifest_id = "entry-" + root
+    ecosystem["manifests"].append(
+        {
+            "id": manifest_id,
+            "path": root + "/entry_points.txt",
+            "kind": "python-entry-points",
+            "status": "valid",
+        }
+    )
+    ecosystem["entry_points"].append(
+        {
+            "manifest_id": manifest_id,
+            "kind": "python-entry-point",
+            "group": "console_scripts",
+            "name": "tool",
+            "target": target,
+        }
+    )
 
 
 def _analysis(

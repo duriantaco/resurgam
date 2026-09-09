@@ -122,6 +122,9 @@ class _Profile:
     # selected artifact-analysis receipt. ``None`` means use the anchor's
     # analysis evidence; a tuple is an explicit dimension-specific binding.
     evidence_ids: tuple[str, ...] | None = None
+    # Ambiguous alignment can invalidate absence claims in either direction,
+    # even when the opposite side has a complete source inventory.
+    identity_ambiguous: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -953,14 +956,38 @@ def _ecosystem_profile(
     gaps = _profile_gaps(record, role, "ecosystem")
     complete = _profile_complete(record)
     manifest_paths: dict[str, str] = {}
+    original_paths: dict[str, str] = {}
+    canonical_sources: dict[str, set[str]] = {}
     manifests = _record_list(record, "manifests", f"{role} ecosystem")
     for index, manifest in enumerate(manifests):
         identifier = manifest.get("id")
         path = manifest.get("path")
         if isinstance(identifier, str) and isinstance(path, str) and path:
-            manifest_paths[identifier] = _stable_manifest_path(manifest, path)
+            canonical = _stable_manifest_path(manifest, path)
+            manifest_paths[identifier] = canonical
+            original_paths[identifier] = path
+            canonical_sources.setdefault(canonical, set()).add(path)
         else:
             gaps.add(f"{role} manifest record {index} lacked a stable path mapping.")
+    collisions = {
+        canonical
+        for canonical, sources in canonical_sources.items()
+        if len(sources) > 1
+    }
+    if collisions:
+        # Two releases/distributions in one archive must not be collapsed into
+        # one logical manifest. Retain their original identities and suppress
+        # absence claims because cross-release alignment is ambiguous.
+        gaps.add(
+            f"{role} wheel manifest path normalization was ambiguous; "
+            "original paths were retained for colliding identities."
+        )
+        manifest_paths = {
+            identifier: original_paths[identifier]
+            if canonical in collisions
+            else canonical
+            for identifier, canonical in manifest_paths.items()
+        }
 
     facts: dict[tuple[str, str], _Fact] = {}
     _ecosystem_facts(
@@ -977,6 +1004,7 @@ def _ecosystem_profile(
         facts,
         _bounded_gaps(gaps),
         methodology=_analysis_methodology(analysis, "composition", role),
+        identity_ambiguous=bool(collisions),
     )
 
 
@@ -1074,6 +1102,20 @@ def _stable_manifest_path(manifest: Mapping[str, Any], path: str) -> str:
     """
 
     kind = manifest.get("kind")
+    if kind == "python-entry-points":
+        parts = path.split("/")
+        if len(parts) < 2 or parts[-1] != "entry_points.txt":
+            return path
+        root = parts[-2]
+        if not root.endswith(".dist-info"):
+            return path
+        distribution, separator, version = root[: -len(".dist-info")].rpartition("-")
+        if not separator or not distribution or not version:
+            return path
+        # Entry-point names alone do not identify their distribution. Keep
+        # that identity while removing only the release-directory version.
+        parts[-2] = f"{distribution}-<version>.dist-info"
+        return "/".join(parts)
     if not isinstance(kind, str) or not kind.startswith("python-wheel-"):
         return path
     return "/".join(
@@ -1627,7 +1669,11 @@ def _compare_profile(
             candidate_evidence_ids=candidate_evidence_ids,
             baseline_profile=baseline,
             candidate_profile=candidate,
-            allow_directional_absence=methodology_compatible,
+            allow_directional_absence=(
+                methodology_compatible
+                and not baseline.identity_ambiguous
+                and not candidate.identity_ambiguous
+            ),
         )
         if not baseline.complete:
             gaps.add(
