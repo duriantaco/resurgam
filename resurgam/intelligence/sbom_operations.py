@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
+import re
 import stat
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from resurgam import __version__
+from resurgam._json import strict_json_loads
 from resurgam.intelligence.case import CaseStore
 from resurgam.intelligence.collectors.base import (
     CollectionBatch,
@@ -30,7 +32,7 @@ from resurgam.intelligence.model import (
     Relationship,
     Subject,
 )
-from resurgam.intelligence.operations import commit_collection_batch
+from resurgam.intelligence.operations import commit_collection_batch, get_case_artifact
 from resurgam.intelligence.sbom import (
     SBOM_IMPORT_SCHEMA,
     SbomExportLimits,
@@ -87,6 +89,7 @@ def import_case_sbom(
     source: Path,
     *,
     source_uri: str | None = None,
+    artifact_reference: str | None = None,
     limits: SbomImportLimits | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> dict[str, Any]:
@@ -104,6 +107,16 @@ def import_case_sbom(
     payload = _read_bounded_document(document, selected.max_document_bytes)
     digest = hashlib.sha256(payload).hexdigest()
     parsed = parse_cyclonedx_document(payload, limits=selected)
+    binding = _artifact_binding(case, artifact_reference, payload)
+    bound_properties: dict[str, Any] = {}
+    if binding is not None:
+        bound_properties = {
+            **binding,
+            "document_sha256": digest,
+            "format": "cyclonedx",
+            "basis": "supplied-sbom",
+            **_document_tool(payload),
+        }
 
     seed = Entity(
         kind="sbom-document",
@@ -113,6 +126,7 @@ def import_case_sbom(
             "spec_version": parsed.spec_version,
             "component_count": parsed.component_count,
             "source_name": document.name,
+            **bound_properties,
         },
     )
     selected_clock = _utc_now
@@ -138,6 +152,7 @@ def import_case_sbom(
             "skipped_count": len(parsed.skipped),
             "source_name": document.name,
             "document_bytes": len(payload),
+            **bound_properties,
         },
     )
 
@@ -145,6 +160,26 @@ def import_case_sbom(
     relationships = {
         relationship.id: relationship for relationship in parsed.relationships
     }
+    if binding is not None:
+        attachment = Relationship(
+            source_id=binding["artifact_id"],
+            predicate="has-supplied-sbom",
+            target_id=seed.id,
+            properties={"basis": "supplied-sbom", **binding},
+        )
+        relationships[attachment.id] = attachment
+    batch_entities = parsed.entities
+    if binding is not None:
+        artifact = get_case_artifact(case, binding["artifact_id"])
+        batch_entities = (
+            *batch_entities,
+            Entity(
+                kind=artifact["kind"],
+                key=artifact["key"],
+                label=artifact["label"],
+                properties=artifact["properties"],
+            ),
+        )
     for entity_id in parsed.component_entity_ids:
         component = entities_by_id.get(entity_id)
         if component is None:
@@ -176,6 +211,7 @@ def import_case_sbom(
             "components_declared": parsed.component_count,
             "records_skipped": len(parsed.skipped),
             "limits": selected.to_dict(),
+            **bound_properties,
         },
         gaps=tuple(gaps),
         details=(
@@ -187,7 +223,7 @@ def import_case_sbom(
         collector=SBOM_IMPORT_COLLECTOR,
         seed=seed,
         observation=observation,
-        entities=parsed.entities,
+        entities=batch_entities,
         relationships=tuple(sorted(relationships.values(), key=lambda item: item.id)),
         coverage=(coverage,),
         raw_payload=payload,
@@ -195,7 +231,7 @@ def import_case_sbom(
         warnings=parsed.warnings,
     )
     receipt = commit_collection_batch(case, batch)
-    return {
+    result = {
         "schema_version": SBOM_IMPORT_SCHEMA,
         "case_slug": case.slug,
         "document": {
@@ -216,6 +252,73 @@ def import_case_sbom(
         "warnings": list(parsed.warnings),
         "collection": receipt,
     }
+    if binding is not None:
+        result["artifact_binding"] = binding
+    return result
+
+
+def _artifact_binding(
+    case: CaseStore, reference: str | None, payload: bytes
+) -> dict[str, str] | None:
+    if reference is None:
+        return None
+    artifact = get_case_artifact(case, reference)
+    digest = str(artifact["properties"].get("sha256", ""))
+    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError("Selected artifact does not have a valid SHA-256 digest")
+    # The bounded parser has validated this document before the binding check.
+    value = strict_json_loads(payload)
+    metadata = value.get("metadata", {})
+    component = metadata.get("component", {}) if isinstance(metadata, dict) else {}
+    hashes = component.get("hashes", []) if isinstance(component, dict) else []
+    declared: set[str] = set()
+    if not isinstance(hashes, list):
+        raise ValueError("CycloneDX root component hashes must be an array")
+    for record in hashes:
+        if not isinstance(record, dict):
+            continue
+        algorithm = record.get("alg")
+        if (
+            not isinstance(algorithm, str)
+            or algorithm.upper().replace("-", "") != "SHA256"
+        ):
+            continue
+        content = record.get("content")
+        if (
+            not isinstance(content, str)
+            or re.fullmatch(r"[0-9a-fA-F]{64}", content) is None
+        ):
+            raise ValueError("CycloneDX root component has an invalid SHA-256 digest")
+        declared.add(content.lower())
+    if declared and declared != {digest}:
+        raise ValueError(
+            "The CycloneDX root SHA-256 does not match the selected software"
+        )
+    return {
+        "artifact_id": str(artifact["id"]),
+        "artifact_sha256": digest,
+        "binding": "matched-digest" if declared else "user-associated",
+    }
+
+
+def _document_tool(payload: bytes) -> dict[str, str | None]:
+    value = strict_json_loads(payload)
+    metadata = value.get("metadata", {})
+    tools = metadata.get("tools", []) if isinstance(metadata, dict) else []
+    if isinstance(tools, dict):
+        tools = tools.get("components", [])
+    if isinstance(tools, list):
+        for tool in tools:
+            if not isinstance(tool, dict):
+                continue
+            name = tool.get("name")
+            version = tool.get("version")
+            if isinstance(name, str) and name.strip():
+                return {
+                    "tool_name": name[:256],
+                    "tool_version": version[:256] if isinstance(version, str) else None,
+                }
+    return {"tool_name": None, "tool_version": None}
 
 
 def _read_bounded_document(path: Path, max_bytes: int) -> bytes:

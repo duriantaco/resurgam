@@ -79,6 +79,7 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
         "--source-uri",
         help="Acquisition context retained with the supplied observation.",
     )
+    import_parser.add_argument("--artifact", help="Associate this supplied inventory with a case artifact ID or digest.")
     _add_case_arguments(import_parser)
     import_parser.set_defaults(handler=run)
 
@@ -201,6 +202,7 @@ def _run_import(args: argparse.Namespace) -> int:
             case,
             args.path,
             source_uri=args.source_uri,
+            artifact_reference=args.artifact,
         )
     if args.json:
         print_json(result)
