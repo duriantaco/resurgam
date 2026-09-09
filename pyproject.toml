@@ -23,7 +23,9 @@ keywords = [
   "differential-testing",
   "program-synthesis",
 ]
-dependencies = []
+dependencies = [
+  "keyring==25.7.0",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
