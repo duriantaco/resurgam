@@ -147,9 +147,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _WINDOWS_ARCHIVE_MEMBER = re.compile(r"^[A-Za-z]:")
 _DECOMPOSITION_SCHEMA = "resurgam.decomposition.v1"
 _DECOMPOSITION_COLLECTOR = "analysis.archive-decomposition"
-_DECOMPOSITION_STATUSES = frozenset(
-    {"complete", "partial", "unavailable", "failed"}
-)
+_DECOMPOSITION_STATUSES = frozenset({"complete", "partial", "unavailable", "failed"})
 _GHIDRA_EXPORTER_SOURCE = (
     Path(__file__).resolve().parents[2] / "ghidra_scripts" / "ExportProgram.java"
 )
@@ -185,10 +183,12 @@ def list_cases(workspace: Path | str) -> tuple[dict[str, Any], ...]:
 def commit_collection_batch(
     case: CaseStore,
     batch: CollectionBatch,
+    *,
+    before_commit: Callable[[CaseStore], None] | None = None,
 ) -> dict[str, Any]:
     """Validate and atomically add one collector batch to a case."""
 
-    return commit_collection_batches(case, (batch,))[0]
+    return commit_collection_batches(case, (batch,), before_commit=before_commit)[0]
 
 
 def commit_collection_batches(
@@ -197,6 +197,7 @@ def commit_collection_batches(
     *,
     expected_graph_sha256: str | None = None,
     expected_coverage_sha256: str | None = None,
+    before_commit: Callable[[CaseStore], None] | None = None,
 ) -> tuple[dict[str, Any], ...]:
     """Validate all batches before committing their graphs in one transaction.
 
@@ -284,6 +285,10 @@ def commit_collection_batches(
                     case.add_coverage(coverage)
                 for finding in batch.findings:
                     case.add_finding(finding)
+            # Case-bound attachments and admission checks share both the
+            # transaction and cleanup of newly created immutable payloads.
+            if before_commit is not None:
+                before_commit(case)
     except BaseException:
         for raw_path, created in reversed(raw_results):
             if created:
@@ -604,9 +609,7 @@ def compare_case_artifacts(
     payload_digest = hashlib.sha256(payload).hexdigest()
     baseline_decomposition_id = None
     if verified_baseline_decomposition is not None:
-        baseline_decomposition_id = verified_baseline_decomposition[
-            "decomposition_id"
-        ]
+        baseline_decomposition_id = verified_baseline_decomposition["decomposition_id"]
     candidate_decomposition_id = None
     if verified_candidate_decomposition is not None:
         candidate_decomposition_id = verified_candidate_decomposition[
@@ -3341,8 +3344,7 @@ def _verified_artifact_decomposition(
         observation_by_id[identifier]
         for identifier in evidence_ids
         if identifier in observation_by_id
-        and observation_by_id[identifier].get("collector")
-        == _DECOMPOSITION_COLLECTOR
+        and observation_by_id[identifier].get("collector") == _DECOMPOSITION_COLLECTOR
     ]
     if not observations:
         raise ValueError(
@@ -3757,7 +3759,10 @@ def _validated_decomposition_receipt(
         if size > validated_limits.max_member_bytes:
             raise ValueError(f"{role} decomposition child {index} exceeds its limit")
         for field in ("format", "media_type"):
-            if not isinstance(artifact_record[field], str) or not artifact_record[field]:
+            if (
+                not isinstance(artifact_record[field], str)
+                or not artifact_record[field]
+            ):
                 raise ValueError(
                     f"{role} decomposition child {index} {field} is invalid"
                 )
@@ -3971,10 +3976,7 @@ def _verified_wheel_path_normalization(
             )
         except ValueError as error:
             raise ValueError(f"{role} wheel package identity is invalid") from error
-        if (
-            canonical_ecosystem != "PyPI"
-            or canonical_distribution != distribution
-        ):
+        if canonical_ecosystem != "PyPI" or canonical_distribution != distribution:
             raise ValueError(f"{role} wheel package name is not canonical")
         bindings.add((distribution, roots_by_manifest[str(manifest_id)]))
     if not bindings:

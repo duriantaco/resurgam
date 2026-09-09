@@ -1,20 +1,26 @@
-"""Launch the selected-case, read-only local analyst dashboard."""
+"""Launch the selected-case local software review dashboard."""
 
 from __future__ import annotations
 
 import argparse
 import webbrowser
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from resurgam.dashboard.server import create_dashboard_server
+from resurgam.intelligence.case import CaseStore
 
 
 def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = subparsers.add_parser(
         "dashboard",
-        help="Open a read-only local analyst dashboard for one case.",
+        help="Open a local dashboard to add, inspect, and review software.",
     )
-    parser.add_argument("--case", required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--case", help="Open an existing case.")
+    selection.add_argument(
+        "--new-case", metavar="NAME", help="Create a case and open its dashboard."
+    )
     parser.add_argument(
         "--workspace",
         type=Path,
@@ -36,19 +42,31 @@ def configure(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -
 
 
 def run(args: argparse.Namespace) -> int:
+    case_slug = args.case
+    if args.new_case is not None:
+        with CaseStore.create(args.workspace, args.new_case) as case:
+            case_slug = case.slug
     server = create_dashboard_server(
         args.workspace,
-        args.case,
+        case_slug,
         port=args.port,
     )
     try:
-        print(f"Dashboard: {server.launch_url}", flush=True)
-        print(f"Case:      {args.case}", flush=True)
-        print("Mode:      read-only local session", flush=True)
+        launch_url = server.launch_url
+        if args.new_case is not None:
+            parsed = urlsplit(launch_url)
+            query = [
+                (key, value) for key, value in parse_qsl(parsed.query) if key != "view"
+            ]
+            query.append(("view", "start"))
+            launch_url = urlunsplit(parsed._replace(query=urlencode(query)))
+        print(f"Dashboard: {launch_url}", flush=True)
+        print(f"Case:      {case_slug}", flush=True)
+        print("Mode:      local intake, inspection, and review", flush=True)
         print("Stop:      Ctrl-C", flush=True)
         if not args.no_open:
             try:
-                opened = webbrowser.open(server.launch_url, new=2)
+                opened = webbrowser.open(launch_url, new=2)
             except (OSError, webbrowser.Error):
                 opened = False
             if not opened:

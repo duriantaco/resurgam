@@ -9,6 +9,7 @@ from typing import Sequence
 from resurgam import __version__
 from resurgam.cli import (
     agent,
+    ai,
     analyse,
     artifact,
     case,
@@ -17,8 +18,10 @@ from resurgam.cli import (
     explain,
     explore,
     finding,
+    ghidra,
     graph,
     investigate,
+    integrations,
     observe,
     reconstruct,
     report,
@@ -56,8 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
     finding.configure(subparsers)
     investigate.configure(subparsers)
     agent.configure(subparsers)
+    ai.configure(subparsers)
     sbom.configure(subparsers)
+    integrations.configure(subparsers)
     dashboard.configure(subparsers)
+    ghidra.configure(subparsers)
 
     observe_parser = subparsers.add_parser(
         "observe",
@@ -123,10 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
         "target",
         type=Path,
         nargs="?",
-        help=(
-            "Standalone target path. Omit only with --plan --case and "
-            "--artifact."
-        ),
+        help=("Standalone target path. Omit only with --plan --case and --artifact."),
     )
     reconstruct_parser.add_argument(
         "--plan",

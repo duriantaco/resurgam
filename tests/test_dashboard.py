@@ -87,6 +87,146 @@ class DashboardRepositoryTests(unittest.TestCase):
         self.assertEqual(observation["source_uri"], "https://example.test/path")
         self.assertNotIn("token=secret", canonical(observations))
 
+    def test_code_evidence_context_joins_exact_function_to_case_evidence(self) -> None:
+        source = {
+            "schema_version": "resurgam.native-graph-source.v1",
+            "tool_name": "ghidra.headless",
+            "path": "functions.json",
+            "size": 123,
+            "sha256": "8" * 64,
+            "manifest_sha256": "3" * 64,
+        }
+        provenance = {
+            "schema_version": "resurgam.native-graph-provenance.v1",
+            "artifact_sha256": "1" * 64,
+            "tool": {
+                "name": "ghidra.headless",
+                "version": "12.1.2",
+                "sha256": "7" * 64,
+            },
+            "configuration_sha256": "6" * 64,
+            "run_receipt_sha256": "5" * 64,
+            "output_manifest_sha256": "3" * 64,
+            "analysis_result_sha256": "2" * 64,
+            "normaliser": {
+                "schema_version": "resurgam.native-analysis-graph.v1",
+                "limits_sha256": "4" * 64,
+            },
+            "source": source,
+        }
+        function = Entity(
+            kind="native-function",
+            key="urn:resurgam:native-function:fixture",
+            label="owned_function",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "coordinate": "0x1000",
+                "names": ["owned_function"],
+                "records": [
+                    {
+                        "source": "ghidra",
+                        "id": "function_ram_0x1000",
+                        "name": "owned_function",
+                        "entry": "0x1000",
+                    }
+                ],
+                "provenance": [provenance],
+            },
+        )
+        observation = Observation(
+            collector="fixture.code-review",
+            version="1",
+            mode="derived",
+            source_uri="urn:resurgam:test:code-evidence",
+            retrieved_at="2026-08-13T00:00:00Z",
+            raw_sha256="9" * 64,
+        )
+        finding = Finding(
+            title="Function requires review",
+            category="code-review",
+            status="candidate",
+            severity="medium",
+            entity_ids=(function.id,),
+            evidence_ids=(observation.id,),
+            details="Exact function-scoped fixture.",
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(function)
+            case.add_observation(observation)
+            case.add_relationship(
+                Relationship(
+                    self.records["analysis"].id,
+                    "reports-function",
+                    function.id,
+                )
+            )
+            case.add_finding(finding)
+
+        response = self.repository.code_evidence_context(
+            {
+                "analysis_id": self.records["analysis"].id,
+                "result_sha256": "2" * 64,
+                "artifact_sha256": "1" * 64,
+                "output_sha256": "3" * 64,
+                "function": {
+                    "id": "function_ram_0x1000",
+                    "name": "owned_function",
+                    "entry": "ram:0x1000",
+                },
+                "sources": [
+                    {"path": "ghidra/functions.json", "size": 123, "sha256": "8" * 64}
+                ],
+            }
+        )
+
+        self.assertEqual(response["entity"]["id"], function.id)
+        self.assertEqual(response["findings"][0]["id"], finding.id)
+        self.assertEqual(response["evidence"][0]["id"], observation.id)
+        self.assertEqual(response["provenance"][0]["tool"]["name"], "ghidra.headless")
+        self.assertNotIn("normaliser", canonical(response))
+
+    def test_code_evidence_context_does_not_cross_link_analysis_results(self) -> None:
+        function = Entity(
+            kind="native-function",
+            key="urn:resurgam:native-function:other-result",
+            label="other_result",
+            properties={
+                "artifact_sha256": "1" * 64,
+                "records": [
+                    {
+                        "source": "ghidra",
+                        "id": "function_ram_0x1000",
+                        "name": "other_result",
+                        "entry": "0x1000",
+                    }
+                ],
+                "provenance": [
+                    {
+                        "analysis_result_sha256": "a" * 64,
+                        "tool": {"name": "ghidra.headless"},
+                    }
+                ],
+            },
+        )
+        with CaseStore.open(self.workspace, "demo") as case:
+            case.add_entity(function)
+        response = self.repository.code_evidence_context(
+            {
+                "analysis_id": self.records["analysis"].id,
+                "result_sha256": "2" * 64,
+                "artifact_sha256": "1" * 64,
+                "output_sha256": "3" * 64,
+                "function": {
+                    "id": "function_ram_0x1000",
+                    "name": "owned_function",
+                    "entry": "ram:0x1000",
+                },
+                "sources": [],
+            }
+        )
+        self.assertIsNone(response["entity"])
+        self.assertEqual(response["findings"], [])
+
     def test_investigation_projects_questions_unknowns_and_ordered_actions(self) -> None:
         response = self.repository.investigation()
 
@@ -1644,6 +1784,159 @@ class DashboardServerTests(unittest.TestCase):
             self.assertEqual(status, 200, endpoint)
         self.assertEqual(_sha256(database), before)
 
+    def test_contextual_assistant_is_authenticated_bounded_and_non_mutating(self) -> None:
+        assistant = mock.Mock()
+        assistant.status.return_value = {
+            "schema_version": "resurgam.assistant.status.v1",
+            "available": True,
+            "configured": True,
+            "provider": "openai",
+            "model": "fixture-model",
+            "keyring": "fixture-keyring",
+            "setup": [
+                "resurgam ai configure --provider openai",
+                "resurgam ai status",
+            ],
+            "privacy": "No case data is sent until a question is submitted.",
+        }
+        assistant.chat.return_value = {
+            "schema_version": "resurgam.assistant.answer.v1",
+            "authoritative": False,
+            "answer": "The finding remains an analyst-assessed candidate.",
+            "citations": [
+                {
+                    "id": "S2",
+                    "kind": "findings",
+                    "label": "Assessed findings",
+                    "locator": {"view": "findings"},
+                }
+            ],
+            "follow_up_questions": ["Which evidence supports it?"],
+            "model": "fixture-model",
+        }
+        self.server.assistant_service = assistant
+        headers = {
+            "Authorization": f"Bearer {TOKEN}",
+            "Origin": self.server.origin,
+        }
+        database = self.workspace / "cases" / "demo" / "case.sqlite3"
+        before = _sha256(database)
+
+        status, _, body = self._request(
+            "GET",
+            "/api/v1/cases/demo/assistant/status",
+            headers=headers,
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(strict_json_loads(body)["configured"])
+        assistant.chat.assert_not_called()
+
+        status, _, body = self._request(
+            "GET",
+            "/api/v1/cases/demo/assistant/context?view=findings",
+            headers=headers,
+        )
+        self.assertEqual(status, 200)
+        context = strict_json_loads(body)
+        self.assertEqual(context["schema_version"], "resurgam.assistant.context.v1")
+        self.assertEqual(context["context_label"], "Findings")
+        self.assertEqual([source["id"] for source in context["sources"]], ["S1", "S2", "S3"])
+        assistant.chat.assert_not_called()
+
+        request = canonical(
+            {
+                "context": {"view": "findings"},
+                "history": [],
+                "question": "What is actually established?",
+            }
+        ).encode("utf-8")
+        status, _, body = self._request(
+            "POST",
+            "/api/v1/cases/demo/assistant/chat",
+            headers={**headers, "Content-Type": "application/json"},
+            body=request,
+        )
+        self.assertEqual(status, 200)
+        answer = strict_json_loads(body)
+        self.assertFalse(answer["authoritative"])
+        self.assertEqual(answer["context_label"], "Findings")
+        call = assistant.chat.call_args.kwargs
+        self.assertEqual(call["question"], "What is actually established?")
+        self.assertEqual(call["history"], [])
+        self.assertEqual([source.identifier for source in call["sources"]], ["S1", "S2", "S3"])
+        transmitted = canonical([source.prompt_record() for source in call["sources"]])
+        self.assertNotIn("/private/secret", transmitted)
+        self.assertNotIn("token=secret", transmitted)
+        self.assertEqual(_sha256(database), before)
+
+    def test_assistant_chat_rejects_ambiguous_or_unbounded_input_before_provider(self) -> None:
+        assistant = mock.Mock()
+        self.server.assistant_service = assistant
+        path = "/api/v1/cases/demo/assistant/chat"
+        headers = {
+            "Authorization": f"Bearer {TOKEN}",
+            "Origin": self.server.origin,
+            "Content-Type": "application/json",
+        }
+        duplicate = (
+            b'{"context":{"view":"review"},"history":[],"question":"one",'
+            b'"question":"two"}'
+        )
+        status, _, body = self._request(
+            "POST",
+            path,
+            headers=headers,
+            body=duplicate,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            strict_json_loads(body)["error"]["code"],
+            "invalid_assistant_request",
+        )
+
+        invalid_context = canonical(
+            {
+                "context": {"view": "review", "browser_content": "send everything"},
+                "history": [],
+                "question": "Explain",
+            }
+        ).encode("utf-8")
+        status, _, body = self._request(
+            "POST",
+            path,
+            headers=headers,
+            body=invalid_context,
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            strict_json_loads(body)["error"]["code"],
+            "invalid_assistant_context",
+        )
+
+        valid = canonical(
+            {
+                "context": {"view": "review"},
+                "history": [],
+                "question": "Explain",
+            }
+        ).encode("utf-8")
+        status, _, body = self._request_with_raw_headers(
+            "POST",
+            path,
+            headers=[
+                ("Host", f"127.0.0.1:{self.server.server_address[1]}"),
+                ("Authorization", f"Bearer {TOKEN}"),
+                ("Authorization", f"Bearer {TOKEN}"),
+                ("Origin", self.server.origin),
+                ("Content-Type", "application/json"),
+                ("Content-Length", str(len(valid))),
+            ],
+            body=valid,
+        )
+        self.assertEqual(status, 401)
+        self.assertEqual(strict_json_loads(body)["error"]["code"], "unauthorized")
+        assistant.chat.assert_not_called()
+
     def test_head_and_asset_path_attacks_are_bounded(self) -> None:
         status, headers, body = self._request("HEAD", "/")
         self.assertEqual(status, 200)
@@ -1682,12 +1975,13 @@ class DashboardServerTests(unittest.TestCase):
         path: str,
         *,
         headers: dict[str, str] | None = None,
+        body: bytes | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.server.server_address[1], timeout=5
         )
         try:
-            connection.request(method, path, headers=headers or {})
+            connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
             return (
                 response.status,
@@ -1723,9 +2017,34 @@ class DashboardServerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def _request_with_raw_headers(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: list[tuple[str, str]],
+        body: bytes = b"",
+    ) -> tuple[int, dict[str, str], bytes]:
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.server.server_address[1], timeout=5
+        )
+        try:
+            connection.putrequest(method, path, skip_host=True)
+            for name, value in headers:
+                connection.putheader(name, value)
+            connection.endheaders(body)
+            response = connection.getresponse()
+            return (
+                response.status,
+                {name.lower(): value for name, value in response.getheaders()},
+                response.read(),
+            )
+        finally:
+            connection.close()
+
 
 class DashboardCliTests(unittest.TestCase):
-    def test_parser_exposes_read_only_dashboard_command(self) -> None:
+    def test_parser_exposes_dashboard_command(self) -> None:
         arguments = build_parser().parse_args(
             ["dashboard", "--case", "demo", "--no-open"]
         )
@@ -1749,7 +2068,7 @@ class DashboardCliTests(unittest.TestCase):
             self.assertEqual(run_dashboard(arguments), 0)
         fake.serve_forever.assert_called_once_with(poll_interval=0.25)
         fake.server_close.assert_called_once_with()
-        self.assertIn("read-only local session", output.getvalue())
+        self.assertIn("local intake, inspection, and review", output.getvalue())
 
 
 def _create_case(workspace: Path) -> dict[str, Entity]:

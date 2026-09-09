@@ -2,7 +2,7 @@
 
 The dashboard never accepts a filesystem path from a client.  An analysis
 entity selects a content-addressed publication, and function-specific files
-are reachable only through the three validated Ghidra indexes.
+are reachable only through the four validated Ghidra indexes.
 """
 
 from __future__ import annotations
@@ -35,9 +35,11 @@ MAX_JSON_DEPTH = 20
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _ENTITY_ID = re.compile(r"entity_[0-9a-f]{64}\Z")
-_FUNCTION_ID = re.compile(r"[A-Za-z0-9_]{1,512}\Z")
+_FUNCTION_ID = re.compile(r"[A-Za-z0-9_.-]{1,512}\Z")
 _GENERATOR = "resurgam.ghidra"
 _DECOMPILE_STATUSES = frozenset({"complete", "failed", "timed_out", "cancelled"})
+_PROGRAM_ARCHIVE_NAME = "program.gzf"
+_PROGRAM_ARCHIVE_FORMAT = "ghidra-program-gzf"
 _FIXED_DOCUMENTS = frozenset(
     {
         "binary.json",
@@ -47,10 +49,11 @@ _FIXED_DOCUMENTS = frozenset(
         "callgraph.json",
         "cfg/index.json",
         "decompiled/index.json",
+        "disassembly/index.json",
         "pcode/index.json",
     }
 )
-_INDEX_KINDS = ("cfg", "decompiled", "pcode")
+_INDEX_KINDS = ("cfg", "decompiled", "disassembly", "pcode")
 
 
 class GhidraDocumentError(ValueError):
@@ -98,6 +101,7 @@ class GhidraDocuments:
         result_sha256: str,
         output_sha256: str,
         publication_root: Path,
+        program_archive: Mapping[str, Any] | None = None,
     ) -> None:
         _digest(artifact_sha256, "analysis artifact_sha256")
         _digest(result_sha256, "analysis result_sha256")
@@ -109,6 +113,7 @@ class GhidraDocuments:
         self.result_sha256 = result_sha256
         self.output_sha256 = output_sha256
         self.publication_root = Path(publication_root)
+        self._program_archive = _program_archive_record(program_archive)
         self._layout_identities: dict[Path, _TreeIdentity] = {}
         self._validate_publication_layout()
         self._identities: dict[str, _TreeIdentity] = {}
@@ -150,9 +155,7 @@ class GhidraDocuments:
             raise GhidraDocumentError("analysis properties are invalid")
         result_sha256 = _digest(properties.get("result_sha256"), "result_sha256")
         output_sha256 = _digest(properties.get("output_sha256"), "output_sha256")
-        artifact_sha256 = _digest(
-            properties.get("artifact_sha256"), "artifact_sha256"
-        )
+        artifact_sha256 = _digest(properties.get("artifact_sha256"), "artifact_sha256")
         ghidra = properties.get("ghidra")
         if (
             not isinstance(ghidra, Mapping)
@@ -167,6 +170,7 @@ class GhidraDocuments:
             result_sha256=result_sha256,
             output_sha256=output_sha256,
             publication_root=root,
+            program_archive=ghidra.get("program_archive"),
         )
 
     def function_summaries(
@@ -269,7 +273,11 @@ class GhidraDocuments:
         )
         blocks = _object_list(document.get("blocks"), "CFG blocks", 100_000)
         expected = self._index_document("cfg")[function_id].get("block_count")
-        if not isinstance(expected, int) or isinstance(expected, bool) or expected != len(blocks):
+        if (
+            not isinstance(expected, int)
+            or isinstance(expected, bool)
+            or expected != len(blocks)
+        ):
             raise GhidraDocumentError("CFG block count mismatches its index")
         selected = [self._cfg_block(item) for item in blocks[offset : offset + limit]]
         return self._response(
@@ -314,6 +322,87 @@ class GhidraDocuments:
             function=_identity_record(reference),
             instructions=selected,
             page=_page_record(offset, limit, len(selected), len(instructions)),
+        )
+
+    def disassembly(
+        self,
+        function_id: str,
+        *,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        offset, limit = _page(offset, limit)
+        reference = self._reference("disassembly", function_id)
+        document = self._function_document("disassembly", reference)
+        _exact_keys(
+            document,
+            {
+                "schema_version",
+                "generator",
+                "status",
+                "id",
+                "name",
+                "entry",
+                "instructions",
+            },
+            "disassembly document",
+        )
+        instructions = _object_list(
+            document.get("instructions"), "disassembly instructions", 250_000
+        )
+        expected = self._index_document("disassembly")[function_id].get(
+            "instruction_count"
+        )
+        if (
+            not isinstance(expected, int)
+            or isinstance(expected, bool)
+            or expected != len(instructions)
+        ):
+            raise GhidraDocumentError(
+                "disassembly instruction count mismatches its index"
+            )
+        selected = [
+            self._disassembly_instruction(item)
+            for item in instructions[offset : offset + limit]
+        ]
+        return self._response(
+            "resurgam.dashboard.ghidra-disassembly.v1",
+            function=_identity_record(reference),
+            instructions=selected,
+            page=_page_record(offset, limit, len(selected), len(instructions)),
+        )
+
+    def function_publication(self, function_id: str) -> dict[str, Any]:
+        """Return a bounded manifest projection for one validated function."""
+
+        references = {
+            kind: self._reference(kind, function_id) for kind in _INDEX_KINDS
+        }
+        function = references["decompiled"]
+        sources = []
+        for relative in (
+            "ghidra/functions.json",
+            *(f"ghidra/{kind}/{references[kind].file}" for kind in _INDEX_KINDS),
+        ):
+            # Re-verify every source at request time. Readers are cached, so
+            # constructor-time manifest validation alone is not sufficient.
+            self._read_document(relative)
+            entry = self._entries[relative]
+            if entry.size is None or entry.sha256 is None:
+                raise GhidraDocumentError("function source is not a manifested file")
+            sources.append(
+                {
+                    "path": relative,
+                    "size": entry.size,
+                    "sha256": entry.sha256,
+                }
+            )
+        return self._response(
+            "resurgam.dashboard.ghidra-function-publication.v1",
+            artifact_sha256=self.artifact_sha256,
+            output_sha256=self.output_sha256,
+            function=_identity_record(function),
+            sources=sources,
         )
 
     def imports(self, *, offset: int = 0, limit: int = 100) -> dict[str, Any]:
@@ -453,7 +542,9 @@ class GhidraDocuments:
                         "analysis publication contains a special file"
                     )
             pending.extend(reversed(directories))
-        return AnalysisTreeManifest(tuple(sorted(entries, key=lambda item: item.path)), total)
+        return AnalysisTreeManifest(
+            tuple(sorted(entries, key=lambda item: item.path)), total
+        )
 
     def _validate_publication_layout(self) -> None:
         root = self.publication_root
@@ -511,19 +602,35 @@ class GhidraDocuments:
             if entry.kind == "directory"
         }
         expected_files = set(_FIXED_DOCUMENTS)
+        if self._program_archive is not None:
+            expected_files.add(_PROGRAM_ARCHIVE_NAME)
         for kind, references in self._indexes.items():
             expected_files.update(f"{kind}/{item.file}" for item in references.values())
         if actual_files != expected_files:
             raise GhidraDocumentError(
                 "Ghidra publication contains missing or unindexed documents"
             )
+        if self._program_archive is not None:
+            archive = self._entries.get(f"ghidra/{_PROGRAM_ARCHIVE_NAME}")
+            if (
+                archive is None
+                or archive.kind != "file"
+                or archive.size != self._program_archive["size"]
+                or archive.sha256 != self._program_archive["sha256"]
+            ):
+                raise GhidraDocumentError(
+                    "Ghidra program archive mismatches its analysis record"
+                )
         if actual_directories != {
             "ghidra",
             "ghidra/cfg",
             "ghidra/decompiled",
+            "ghidra/disassembly",
             "ghidra/pcode",
         }:
-            raise GhidraDocumentError("Ghidra publication contains an unknown directory")
+            raise GhidraDocumentError(
+                "Ghidra publication contains an unknown directory"
+            )
 
     def _validate_binary(self) -> None:
         document = self._read_document("ghidra/binary.json")
@@ -579,7 +686,9 @@ class GhidraDocuments:
                     ),
                     "is_thunk": _boolean(value.get("is_thunk"), "is_thunk"),
                     "has_varargs": _boolean(value.get("has_varargs"), "has_varargs"),
-                    "has_no_return": _boolean(value.get("has_no_return"), "has_no_return"),
+                    "has_no_return": _boolean(
+                        value.get("has_no_return"), "has_no_return"
+                    ),
                     "parameters": parameters,
                 }
             )
@@ -599,6 +708,8 @@ class GhidraDocuments:
             required = {"id", "name", "entry", "file"}
             if kind == "cfg":
                 required.add("block_count")
+            if kind == "disassembly":
+                required.add("instruction_count")
             if kind == "decompiled":
                 required.add("decompile_status")
             _exact_keys(value, required, f"{kind} index entry")
@@ -621,6 +732,11 @@ class GhidraDocuments:
                     raise GhidraDocumentError("invalid decompile_status in index")
             if kind == "cfg":
                 _nonnegative_int(value.get("block_count"), "CFG block count")
+            if kind == "disassembly":
+                _nonnegative_int(
+                    value.get("instruction_count"),
+                    "disassembly instruction count",
+                )
             result[function_id] = _FunctionReference(
                 function_id, name, entry, file_name, status_value
             )
@@ -638,7 +754,9 @@ class GhidraDocuments:
             raise GhidraDocumentError("function_id is invalid")
         reference = self._indexes[kind].get(function_id)
         if reference is None:
-            raise GhidraDocumentError("function is not present in the selected analysis")
+            raise GhidraDocumentError(
+                "function is not present in the selected analysis"
+            )
         return reference
 
     def _function_document(
@@ -657,10 +775,17 @@ class GhidraDocuments:
     def _read_document(self, relative: str) -> Mapping[str, Any]:
         _relative_path(relative)
         entry = self._entries.get(relative)
-        if entry is None or entry.kind != "file" or entry.size is None or entry.sha256 is None:
+        if (
+            entry is None
+            or entry.kind != "file"
+            or entry.size is None
+            or entry.sha256 is None
+        ):
             raise GhidraDocumentError("required Ghidra document is unavailable")
         if entry.size > MAX_DOCUMENT_BYTES:
-            raise GhidraDocumentError("Ghidra document exceeds the dashboard byte bound")
+            raise GhidraDocumentError(
+                "Ghidra document exceeds the dashboard byte bound"
+            )
         self._verify_publication_layout()
         self._verify_identity("")
         for parent in PurePosixPath(relative).parents:
@@ -685,11 +810,15 @@ class GhidraDocuments:
         expected = self._identities.get(relative)
         if expected is None:
             raise GhidraDocumentError("analysis publication path was not manifested")
-        candidate = self.publication_root if not relative else self.publication_root / relative
+        candidate = (
+            self.publication_root if not relative else self.publication_root / relative
+        )
         try:
             observed = candidate.lstat()
         except OSError as error:
-            raise GhidraDocumentError("analysis publication changed after validation") from error
+            raise GhidraDocumentError(
+                "analysis publication changed after validation"
+            ) from error
         if _TreeIdentity.from_stat(observed) != expected:
             raise GhidraDocumentError("analysis publication changed after validation")
 
@@ -699,12 +828,16 @@ class GhidraDocuments:
             {"name", "start", "end", "address_count", "flow_type", "destinations"},
             "CFG block",
         )
-        destinations = _object_list(value.get("destinations"), "CFG destinations", 100_000)
+        destinations = _object_list(
+            value.get("destinations"), "CFG destinations", 100_000
+        )
         return {
             "name": _text(value.get("name"), "CFG block name", 4096),
             "start": _text(value.get("start"), "CFG block start", 4096),
             "end": _text(value.get("end"), "CFG block end", 4096),
-            "address_count": _nonnegative_int(value.get("address_count"), "CFG address count"),
+            "address_count": _nonnegative_int(
+                value.get("address_count"), "CFG address count"
+            ),
             "flow_type": _text(value.get("flow_type"), "CFG flow type", 4096),
             "destinations": [self._cfg_destination(item) for item in destinations],
         }
@@ -725,9 +858,41 @@ class GhidraDocuments:
             "operations": [self._pcode_operation(item) for item in operations],
         }
 
+    def _disassembly_instruction(self, value: Mapping[str, Any]) -> dict[str, Any]:
+        _exact_keys(
+            value,
+            {"address", "bytes", "mnemonic", "operands", "length", "flow_type"},
+            "disassembly instruction",
+        )
+        operands = value.get("operands")
+        if not isinstance(operands, list) or len(operands) > 64:
+            raise GhidraDocumentError("disassembly operands are not a bounded list")
+        projected_operands = [
+            _text(item, "disassembly operand", 16_384, allow_empty=True)
+            for item in operands
+        ]
+        encoded = _text(value.get("bytes"), "instruction bytes", 8_192, allow_empty=True)
+        if len(encoded) % 2 != 0 or any(
+            character not in "0123456789abcdef" for character in encoded
+        ):
+            raise GhidraDocumentError("instruction bytes are not lowercase hexadecimal")
+        length = _nonnegative_int(value.get("length"), "instruction length")
+        if len(encoded) != length * 2:
+            raise GhidraDocumentError("instruction byte length is inconsistent")
+        return {
+            "address": _text(value.get("address"), "instruction address", 4096),
+            "bytes": encoded,
+            "mnemonic": _text(value.get("mnemonic"), "instruction mnemonic", 4096),
+            "operands": projected_operands,
+            "length": length,
+            "flow_type": _text(value.get("flow_type"), "instruction flow type", 4096),
+        }
+
     def _pcode_operation(self, value: Mapping[str, Any]) -> dict[str, Any]:
         _exact_keys(
-            value, {"sequence", "opcode", "mnemonic", "output", "inputs"}, "p-code operation"
+            value,
+            {"sequence", "opcode", "mnemonic", "output", "inputs"},
+            "p-code operation",
         )
         inputs = value.get("inputs")
         if not isinstance(inputs, list) or len(inputs) > 4096:
@@ -754,7 +919,9 @@ class GhidraDocuments:
         _exact_keys(value, {"address", "value", "length", "data_type"}, "string")
         return {
             "address": _text(value.get("address"), "string address", 4096),
-            "value": _text(value.get("value"), "string value", 65_536, allow_empty=True),
+            "value": _text(
+                value.get("value"), "string value", 65_536, allow_empty=True
+            ),
             "length": _nonnegative_int(value.get("length"), "string length"),
             "data_type": _text(value.get("data_type"), "string data type", 16_384),
         }
@@ -775,7 +942,9 @@ class GhidraDocuments:
             "target": _function_id(value.get("target")),
             "target_entry": _text(value.get("target_entry"), "target entry", 4096),
             "target_name": _text(value.get("target_name"), "target name", 16_384),
-            "target_external": _boolean(value.get("target_external"), "target_external"),
+            "target_external": _boolean(
+                value.get("target_external"), "target_external"
+            ),
         }
 
     def _response(self, schema: str, **values: Any) -> dict[str, Any]:
@@ -786,7 +955,9 @@ class GhidraDocuments:
             **values,
         }
         if len(canonical_json(result).encode("utf-8")) > MAX_RESPONSE_BYTES:
-            raise GhidraDocumentError("Ghidra dashboard response exceeds its byte bound")
+            raise GhidraDocumentError(
+                "Ghidra dashboard response exceeds its byte bound"
+            )
         return result
 
 
@@ -875,6 +1046,36 @@ def _digest(value: Any, description: str) -> str:
     if not isinstance(value, str) or not _SHA256.fullmatch(value):
         raise GhidraDocumentError(f"{description} must be a lowercase SHA-256 digest")
     return value
+
+
+def _program_archive_record(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping) or set(value) != {
+        "format",
+        "path",
+        "size",
+        "sha256",
+    }:
+        raise GhidraDocumentError("Ghidra program archive record has invalid fields")
+    if (
+        value.get("format") != _PROGRAM_ARCHIVE_FORMAT
+        or value.get("path") != f"ghidra/{_PROGRAM_ARCHIVE_NAME}"
+    ):
+        raise GhidraDocumentError("Ghidra program archive record is unsupported")
+    size = value.get("size")
+    if (
+        not isinstance(size, int)
+        or isinstance(size, bool)
+        or not 1 <= size <= MAX_FILE_BYTES
+    ):
+        raise GhidraDocumentError("Ghidra program archive size is invalid")
+    return {
+        "format": _PROGRAM_ARCHIVE_FORMAT,
+        "path": f"ghidra/{_PROGRAM_ARCHIVE_NAME}",
+        "size": size,
+        "sha256": _digest(value.get("sha256"), "Ghidra program archive sha256"),
+    }
 
 
 def _text(
@@ -967,7 +1168,9 @@ def _hash_file(path: Path, before: os.stat_result) -> tuple[str, int]:
                 "analysis publication file changed before hashing"
             )
         while observed_size < opened.st_size:
-            chunk = os.read(descriptor, min(1024 * 1024, opened.st_size - observed_size))
+            chunk = os.read(
+                descriptor, min(1024 * 1024, opened.st_size - observed_size)
+            )
             if not chunk:
                 raise GhidraDocumentError("analysis publication file was truncated")
             digest_value.update(chunk)
@@ -980,11 +1183,12 @@ def _hash_file(path: Path, before: os.stat_result) -> tuple[str, int]:
     try:
         path_after = path.lstat()
     except OSError as error:
-        raise GhidraDocumentError("analysis publication changed while hashing") from error
-    if (
-        _TreeIdentity.from_stat(before) != _TreeIdentity.from_stat(after)
-        or _TreeIdentity.from_stat(after) != _TreeIdentity.from_stat(path_after)
-    ):
+        raise GhidraDocumentError(
+            "analysis publication changed while hashing"
+        ) from error
+    if _TreeIdentity.from_stat(before) != _TreeIdentity.from_stat(
+        after
+    ) or _TreeIdentity.from_stat(after) != _TreeIdentity.from_stat(path_after):
         raise GhidraDocumentError("analysis publication changed while hashing")
     return digest_value.hexdigest(), observed_size
 
@@ -1002,7 +1206,9 @@ def _read_file(path: Path, expected_size: int) -> bytes:
             or opened.st_nlink != 1
             or opened.st_size != expected_size
         ):
-            raise GhidraDocumentError("analysis publication file changed before reading")
+            raise GhidraDocumentError(
+                "analysis publication file changed before reading"
+            )
         chunks: list[bytes] = []
         remaining = expected_size
         while remaining:
